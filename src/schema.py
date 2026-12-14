@@ -19,6 +19,8 @@ MAX_SKILL_ITEMS = 8
 MAX_CERTIFICATIONS = 3
 MAX_REFERENCES = 3
 
+SkillProficiency = Literal["proven", "basic", "unspecified"]
+
 
 class _StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_default=True)
@@ -36,13 +38,21 @@ class Personal(_StrictModel):
     availability_en: str | None = None
 
 
+class Responsibility(_StrictModel):
+    id: str | None = None
+    text: str
+    tags: list[str] = Field(default_factory=list)
+
+
 class Achievement(_StrictModel):
+    id: str | None = None
     text: str
     tags: list[str] = Field(default_factory=list)
     metrics: list[str] | None = None
 
 
 class Experience(_StrictModel):
+    id: str | None = None
     company: str
     company_en: str | None = None
     title: str
@@ -51,9 +61,11 @@ class Experience(_StrictModel):
     end: str | None = None
     location: str | None = None
     achievements: list[Achievement] = Field(default_factory=list)
+    responsibilities: list[Responsibility] = Field(default_factory=list)
 
 
 class Project(_StrictModel):
+    id: str | None = None
     name: str
     name_en: str | None = None
     description: str
@@ -86,7 +98,18 @@ class Skills(BaseModel):
         return self
 
 
+class SkillEntry(_StrictModel):
+    id: str | None = None
+    name: str
+    category: str = "general"
+    concept: str | None = None
+    synonyms: list[str] = Field(default_factory=list)
+    proficiency: SkillProficiency = "unspecified"
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
 class Reference(_StrictModel):
+    id: str | None = None
     name: str
     role: str | None = None
     role_en: str | None = None
@@ -96,6 +119,7 @@ class Reference(_StrictModel):
 
 
 class Education(_StrictModel):
+    id: str | None = None
     institution: str
     institution_en: str | None = None
     degree: str
@@ -106,6 +130,7 @@ class Education(_StrictModel):
 
 
 class Certification(_StrictModel):
+    id: str | None = None
     name: str
     name_en: str | None = None
     issuer: str | None = None
@@ -115,6 +140,7 @@ class Certification(_StrictModel):
 
 
 class Language(_StrictModel):
+    id: str | None = None
     name: str
     name_en: str | None = None
     level: str
@@ -122,16 +148,67 @@ class Language(_StrictModel):
 
 
 class Profile(_StrictModel):
+    schema_version: Literal[1, 2] = 1
     default_schema: CvSchemaId | None = None
     personal: Personal
     summary_base: str
     experience: list[Experience] = Field(default_factory=list)
     projects: list[Project] = Field(default_factory=list)
     skills: Skills = Field(default_factory=Skills)
+    skill_entries: list[SkillEntry] = Field(default_factory=list)
     education: list[Education] = Field(default_factory=list)
     certifications: list[Certification] = Field(default_factory=list)
     languages: list[Language] = Field(default_factory=list)
     references: list[Reference] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_ids_and_evidence(self) -> Profile:
+        seen_ids: dict[str, str] = {}
+        evidence_ids: set[str] = set()
+
+        def _register(
+            entity_id: str | None, location: str, *, is_evidence: bool = True
+        ) -> None:
+            if entity_id is None or not entity_id.strip():
+                return
+            if entity_id in seen_ids:
+                raise ValueError(
+                    f"id duplicado '{entity_id}' en {location} "
+                    f"(ya definido en {seen_ids[entity_id]})"
+                )
+            seen_ids[entity_id] = location
+            if is_evidence:
+                evidence_ids.add(entity_id)
+
+        for idx, exp in enumerate(self.experience):
+            _register(exp.id, f"experience[{idx}]")
+            for r_idx, resp in enumerate(exp.responsibilities):
+                _register(resp.id, f"experience[{idx}].responsibilities[{r_idx}]")
+            for a_idx, ach in enumerate(exp.achievements):
+                _register(ach.id, f"experience[{idx}].achievements[{a_idx}]")
+
+        for idx, proj in enumerate(self.projects):
+            _register(proj.id, f"projects[{idx}]")
+        for idx, edu in enumerate(self.education):
+            _register(edu.id, f"education[{idx}]")
+        for idx, cert in enumerate(self.certifications):
+            _register(cert.id, f"certifications[{idx}]")
+        for idx, lang in enumerate(self.languages):
+            _register(lang.id, f"languages[{idx}]")
+        for idx, ref in enumerate(self.references):
+            _register(ref.id, f"references[{idx}]")
+        for idx, skill in enumerate(self.skill_entries):
+            _register(skill.id, f"skill_entries[{idx}]", is_evidence=False)
+
+        for idx, skill in enumerate(self.skill_entries):
+            for evidence_id in skill.evidence_ids:
+                if not evidence_id or not evidence_id.strip() or evidence_id not in evidence_ids:
+                    raise ValueError(
+                        f"skill_entries[{idx}] ('{skill.name}') referencia "
+                        f"evidence_id inexistente '{evidence_id}'"
+                    )
+
+        return self
 
 
 class TailoredExperience(_StrictModel):
