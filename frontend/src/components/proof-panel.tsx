@@ -1,18 +1,21 @@
+import { useState } from "react";
 import {
+  CheckCircle2,
+  CircleAlert,
   Download,
   ExternalLink,
   FolderOpen,
 } from "lucide-react";
-import { useState } from "react";
 
+import { PdfViewer } from "@/components/pdf-viewer";
+import { ProofPlaceholder } from "@/components/proof-placeholder";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { PdfViewer } from "@/components/pdf-viewer";
-import { ProofPlaceholder } from "@/components/proof-placeholder";
 import { cn } from "@/lib/utils";
 import type { CvResult } from "@/types/cv-agent";
 
@@ -42,44 +45,63 @@ export function ProofPanel({
   const [pageCount, setPageCount] = useState<number | null>(null);
   const hasPdf = Boolean(pdfBytes && fileName);
 
-  const stamp = result
+  const statusPill = result
     ? result.ats_passed
-      ? { label: "ATS pass", className: "border-ink text-ink" }
-      : { label: "ATS review", className: "border-proof text-proof" }
-    : isGenerating
-      ? { label: "Press run", className: "border-line-strong text-ink-3" }
-      : null;
+      ? {
+          icon: CheckCircle2,
+          label: `ATS ${result.ats_score}/100`,
+          className: "border-success/25 bg-success-soft text-success",
+        }
+      : {
+          icon: CircleAlert,
+          label: `Revisar ATS · ${result.ats_score}/100`,
+          className: "border-warning/30 bg-warning-soft text-warning",
+        }
+    : null;
 
   return (
     <section
-      className="flex min-h-[70vh] flex-col bg-paper-3 lg:min-h-0"
+      className="flex min-h-[65vh] flex-col bg-muted lg:h-full lg:min-h-0 lg:overflow-hidden"
       aria-labelledby="proof-title"
     >
       <h2 id="proof-title" className="sr-only">
         Vista previa del PDF
       </h2>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-paper-2 px-4 py-3 sm:px-5">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="label">02 / Proof</span>
-            <span className="h-px w-8 bg-line" />
-            <span className="font-mono text-[0.62rem] text-ink-3">
-              {hasPdf ? `${pageCount ?? "—"} pág.` : "A4"}
-            </span>
-          </div>
-          <p className="mt-1 max-w-[38ch] truncate font-mono text-[0.72rem] text-ink">
-            {fileName ?? (isGenerating ? "Componiendo el PDF…" : "Sin documento")}
-          </p>
+
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border bg-card px-4 py-2.5 sm:px-5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="max-w-[26ch] truncate text-xs font-medium text-foreground">
+            {fileName ??
+              (isGenerating ? "Componiendo el PDF…" : "Vista previa A4")}
+          </span>
+          <Badge
+            variant="secondary"
+            className="rounded-md px-1.5 py-0 font-mono text-[11px] font-normal"
+          >
+            {hasPdf ? `${pageCount ?? "1"} pág.` : "A4"}
+          </Badge>
+          {statusPill && (
+            <Badge
+              variant="outline"
+              className={cn(
+                "gap-1 rounded-md px-2 py-0 font-mono text-[11px] font-medium",
+                statusPill.className,
+              )}
+            >
+              <statusPill.icon className="size-3" />
+              {statusPill.label}
+            </Badge>
+          )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:flex-nowrap">
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 type="button"
                 variant="outline"
                 size="icon"
-                className="rounded-none border-line bg-paper-2 text-ink-2 hover:bg-paper-3 hover:text-ink"
+                className="btn-press size-8 shrink-0 rounded-lg"
                 onClick={onOpen}
                 disabled={!hasPdf}
                 aria-label="Abrir PDF"
@@ -96,7 +118,7 @@ export function ProofPanel({
                 type="button"
                 variant="outline"
                 size="icon"
-                className="rounded-none border-line bg-paper-2 text-ink-2 hover:bg-paper-3 hover:text-ink"
+                className="btn-press size-8 shrink-0 rounded-lg"
                 onClick={onReveal}
                 disabled={!hasPdf}
                 aria-label="Mostrar en carpeta"
@@ -107,7 +129,7 @@ export function ProofPanel({
             <TooltipContent>Mostrar en carpeta</TooltipContent>
           </Tooltip>
 
-          <div className="flex h-8 items-center border border-line bg-paper focus-within:border-proof">
+          <div className="flex h-8 min-w-0 flex-1 items-center overflow-hidden rounded-lg border border-input bg-background focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/15 sm:flex-none">
             <label htmlFor="pdf-file-name" className="sr-only">
               Nombre del archivo PDF
             </label>
@@ -126,20 +148,21 @@ export function ProofPanel({
               disabled={!hasPdf}
               maxLength={120}
               spellCheck={false}
-              className="w-36 bg-transparent px-2 font-mono text-[0.68rem] text-ink outline-none placeholder:text-ink-3 disabled:text-ink-3 sm:w-48"
+              className="min-w-0 flex-1 bg-transparent px-2.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-50 sm:w-40 sm:flex-none"
             />
-            <span className="border-l border-line px-1.5 font-mono text-[0.62rem] text-ink-3">
+            <span className="shrink-0 border-l border-border bg-muted/50 px-2 py-1 font-mono text-[11px] text-muted-foreground">
               .pdf
             </span>
           </div>
 
           <Button
             type="button"
-            className="h-8 gap-2 rounded-none bg-proof-deep px-3 font-mono text-[0.62rem] font-normal tracking-[0.12em] text-paper-2 uppercase hover:bg-proof disabled:bg-line-strong"
+            size="sm"
+            className="btn-press h-8 shrink-0 gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90"
             onClick={onDownload}
             disabled={!hasPdf}
           >
-            <Download className="size-3" />
+            <Download className="size-3.5" />
             Descargar PDF
           </Button>
         </div>
@@ -153,35 +176,22 @@ export function ProofPanel({
             onPageCount={setPageCount}
           />
         ) : (
-          <div className="scroll-slim h-full overflow-auto">
+          <div className="scroll-slim flex h-full items-start justify-center overflow-auto p-4 sm:p-6">
             <ProofPlaceholder loading={isGenerating} />
-          </div>
-        )}
-
-        {stamp && (
-          <div
-            className={cn(
-              "stamp pointer-events-none absolute top-6 right-5 z-30 bg-paper-3/80 sm:top-8 sm:right-8",
-              stamp.className,
-            )}
-          >
-            {stamp.label}
           </div>
         )}
       </div>
 
-      <div className="flex items-center justify-between gap-3 border-t border-line bg-paper-2 px-4 py-2 sm:px-5">
-        <span className="label">
-          PDF · A4 · Typst
-        </span>
-        <span className="font-mono text-[0.6rem] text-ink-3">
+      <div className="flex items-center justify-between gap-3 border-t border-border bg-card px-4 py-2 text-[11px] text-muted-foreground sm:px-5">
+        <span className="font-mono">PDF · A4 · Typst</span>
+        <span className="font-mono tabular-nums">
           {result
             ? `${result.ats_score}/100 · ${
                 result.ats_passed
                   ? "Verificado por ATS"
                   : "Revisar observaciones"
               }`
-            : "Pipeline local"}
+            : "Ejecución local"}
         </span>
       </div>
     </section>

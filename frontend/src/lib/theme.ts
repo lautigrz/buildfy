@@ -1,97 +1,58 @@
 export type ThemePreference = "light" | "dark" | "system";
 
 const THEME_STORAGE_KEY = "buildfy-theme";
-const DARK_MEDIA_QUERY = "(prefers-color-scheme: dark)";
 
 function isBrowser(): boolean {
   return typeof window !== "undefined" && typeof document !== "undefined";
 }
 
-function isThemePreference(value: string | null): value is ThemePreference {
-  return value === "light" || value === "dark" || value === "system";
-}
-
 /**
- * Reads the persisted theme preference from localStorage, defaulting to "system".
+ * Reads the persisted theme preference; buildfy uses a light-only neutral palette.
  */
 export function getThemePreference(): ThemePreference {
-  if (!isBrowser()) {
-    return "system";
-  }
-
-  try {
-    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return isThemePreference(stored) ? stored : "system";
-  } catch {
-    return "system";
-  }
+  return "light";
 }
 
 /**
- * Resolves a theme preference ("light" | "dark" | "system") to a concrete theme.
+ * Resolves any preference to "light" (dark mode is intentionally disabled).
  */
-export function resolveTheme(pref: ThemePreference): "light" | "dark" {
-  if (pref === "light" || pref === "dark") {
-    return pref;
-  }
+export function resolveTheme(_pref: ThemePreference): "light" | "dark" {
+  return "light";
+}
 
-  if (!isBrowser() || typeof window.matchMedia !== "function") {
+/**
+ * Ensures light mode is applied onto document.documentElement regardless of OS preference.
+ */
+export function applyTheme(_pref: ThemePreference = "light"): "light" | "dark" {
+  if (!isBrowser()) {
     return "light";
   }
 
-  return window.matchMedia(DARK_MEDIA_QUERY).matches ? "dark" : "light";
-}
-
-/**
- * Applies the resolved theme class and color-scheme onto document.documentElement.
- */
-export function applyTheme(pref: ThemePreference): "light" | "dark" {
-  const resolved = resolveTheme(pref);
-
-  if (!isBrowser()) {
-    return resolved;
-  }
-
   const root = document.documentElement;
-  root.classList.toggle("dark", resolved === "dark");
-  root.style.colorScheme = resolved;
-  return resolved;
+  root.classList.remove("dark");
+  root.style.colorScheme = "light";
+  return "light";
 }
 
 /**
- * Persists the theme preference and immediately applies it to the document.
+ * Persists "light" preference and applies light mode.
  */
-export function setThemePreference(pref: ThemePreference): void {
+export function setThemePreference(_pref: ThemePreference): void {
   if (isBrowser()) {
     try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, pref);
+      window.localStorage.setItem(THEME_STORAGE_KEY, "light");
     } catch {
       // Ignore storage access errors (e.g. private browsing restrictions).
     }
   }
 
-  applyTheme(pref);
+  applyTheme("light");
 }
 
 /**
- * Initializes the document theme from storage and subscribes to system theme changes.
+ * Initializes the light-only theme on document startup.
  */
 export function initTheme(): () => void {
-  applyTheme(getThemePreference());
-
-  if (!isBrowser() || typeof window.matchMedia !== "function") {
-    return () => {};
-  }
-
-  const mediaQuery = window.matchMedia(DARK_MEDIA_QUERY);
-  const handleChange = () => {
-    if (getThemePreference() === "system") {
-      applyTheme("system");
-    }
-  };
-
-  mediaQuery.addEventListener("change", handleChange);
-  return () => {
-    mediaQuery.removeEventListener("change", handleChange);
-  };
+  applyTheme("light");
+  return () => {};
 }

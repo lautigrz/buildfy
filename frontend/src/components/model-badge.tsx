@@ -1,5 +1,6 @@
 import {
   Check,
+  ChevronDown,
   CircleAlert,
   Loader2,
   Minus,
@@ -52,7 +53,7 @@ export function ModelBadge({
   const modelOptions = selectedProvider
     ? (config?.models?.[selectedProvider] ?? [])
     : [];
-  const displayModel = selectedModel || "sin configurar";
+  const displayModel = selectedModel || "Sin configurar";
   const displayProvider = selectedProvider || "—";
 
   return (
@@ -62,47 +63,51 @@ export function ModelBadge({
           type="button"
           aria-label="Elegir proveedor y modelo"
           className={cn(
-            "group flex min-w-0 max-w-[12rem] items-center gap-2 border border-line bg-paper-2 px-3 py-2 text-left transition-colors sm:max-w-[22rem]",
-            "hover:border-line-strong focus-visible:border-proof",
+            "btn-press group flex h-8 min-w-0 max-w-[14rem] items-center gap-2 rounded-lg border border-border bg-background px-2.5 text-left sm:max-w-[22rem]",
+            "hover:border-input hover:bg-muted/60",
           )}
         >
           <span
             className={cn(
-              "size-1.5 shrink-0",
-              ok ? "bg-ink" : "bg-proof",
-              loading && "animate-pulse",
+              "size-2 shrink-0 rounded-full",
+              loading
+                ? "animate-pulse bg-muted-foreground"
+                : ok
+                  ? "bg-success"
+                  : "bg-destructive",
             )}
           />
-          <span className="label hidden shrink-0 !text-ink-3 sm:block">
+          <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
             Modelo
           </span>
-          <span className="min-w-0 truncate font-mono text-[0.7rem] text-ink">
-            {loading ? "detectando…" : ok ? displayModel : "sin configurar"}
+          <span className="min-w-0 truncate font-mono text-xs text-foreground">
+            {loading ? "Detectando…" : displayModel}
           </span>
-          <Settings2 className="size-3.5 shrink-0 text-ink-3 transition-colors group-hover:text-ink" />
+          <Settings2 className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />
         </button>
       </PopoverTrigger>
 
       <PopoverContent
         align="end"
         sideOffset={8}
-        className="w-[23rem] max-w-[calc(100vw-2rem)] rounded-none border-line bg-paper-2 p-0"
+        className="w-[22rem] max-w-[calc(100vw-2rem)] rounded-lg border-border bg-popover p-0 shadow-lg"
       >
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
+        <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <div className="min-w-0">
-            <p className="label">Modelo en uso</p>
-            <p className="mt-1 truncate font-mono text-[0.72rem] text-ink">
-              {loading ? "detectando…" : ok ? displayModel : "sin configurar"}
+            <p className="text-xs font-medium text-muted-foreground">
+              Modelo activo
             </p>
-            <p className="mt-0.5 font-mono text-[0.62rem] text-ink-3">
-              {loading ? "—" : ok ? displayProvider : "—"}
+            <p className="mt-0.5 truncate font-mono text-xs font-medium text-foreground">
+              {loading ? "Detectando…" : displayModel}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground capitalize">
+              {loading ? "—" : displayProvider}
             </p>
           </div>
           <Button
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="rounded-none text-ink-2 hover:bg-paper-3 hover:text-ink"
             onClick={onRefresh}
             aria-label="Volver a detectar los proveedores"
           >
@@ -110,33 +115,39 @@ export function ModelBadge({
           </Button>
         </div>
 
-        <div className="space-y-4 p-4">
+        <div className="space-y-3.5 p-4">
           {ok ? (
             <>
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <label
                   htmlFor="provider-select"
-                  className="label block"
+                  className="block text-xs font-medium text-foreground"
                 >
                   Proveedor
                 </label>
-                <select
-                  id="provider-select"
-                  value={selectedProvider}
-                  onChange={(event) => onProviderChange(event.target.value)}
-                  disabled={loading || available.length === 0}
-                  className="w-full border border-line bg-paper px-2 py-2 font-mono text-[0.72rem] text-ink outline-none focus:border-proof disabled:text-ink-3"
-                >
-                  {available.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <select
+                    id="provider-select"
+                    value={selectedProvider}
+                    onChange={(event) => onProviderChange(event.target.value)}
+                    disabled={loading || available.length === 0}
+                    className="h-9 w-full appearance-none rounded-lg border border-input bg-background pr-8 pl-3 text-xs text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
+                  >
+                    {available.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                </div>
               </div>
 
-              <div className="space-y-2">
-                <label htmlFor="model-input" className="label block">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="model-input"
+                  className="block text-xs font-medium text-foreground"
+                >
                   Modelo
                 </label>
                 <input
@@ -148,24 +159,24 @@ export function ModelBadge({
                   disabled={loading || available.length === 0}
                   placeholder={modelOptions[0] ?? "modelo"}
                   spellCheck={false}
-                  className="w-full border border-line bg-paper px-2 py-2 font-mono text-[0.72rem] text-ink outline-none placeholder:text-ink-3 focus:border-proof disabled:text-ink-3"
+                  className="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-xs text-foreground transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
                 />
                 <datalist id="model-options">
                   {modelOptions.map((name) => (
                     <option key={name} value={name} />
                   ))}
                 </datalist>
-                <p className="font-mono text-[0.6rem] leading-5 text-ink-3">
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
                   Elegí una sugerencia o escribí el slug exacto del modelo.
                 </p>
               </div>
             </>
           ) : (
-            <div className="flex gap-2 border border-proof/40 bg-proof-soft/40 p-3 text-[0.72rem] text-ink-2">
-              <CircleAlert className="mt-0.5 size-4 shrink-0 text-proof-deep" />
+            <div className="flex gap-2.5 rounded-lg border border-destructive/25 bg-destructive-soft p-3 text-xs text-foreground">
+              <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
               <div className="space-y-1">
-                <p className="font-mono text-ink">No hay modelo configurado.</p>
-                <p>
+                <p className="font-medium">No hay modelo configurado</p>
+                <p className="text-muted-foreground">
                   {config?.error ??
                     "Definí una API key antes de abrir la aplicación."}
                 </p>
@@ -173,26 +184,28 @@ export function ModelBadge({
             </div>
           )}
 
-          <Separator className="bg-line" />
+          <Separator />
 
           <div>
-            <p className="label mb-2">Proveedores disponibles</p>
+            <p className="mb-2 text-xs font-medium text-muted-foreground">
+              Proveedores detectados
+            </p>
             <div className="flex flex-wrap gap-1.5">
               {PROVIDERS.map((name) => {
                 const isAvailable = available.includes(name);
                 return (
                   <Badge
                     key={name}
-                    variant="outline"
+                    variant={isAvailable ? "secondary" : "outline"}
                     className={cn(
-                      "gap-1 rounded-none border-line bg-paper px-2 py-1 font-mono text-[0.65rem] font-normal tracking-[0.08em] text-ink-2 uppercase",
-                      isAvailable && "border-ink/30 text-ink",
+                      "gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-normal",
+                      !isAvailable && "text-muted-foreground opacity-65",
                     )}
                   >
                     {isAvailable ? (
-                      <Check className="size-2.5" />
+                      <Check className="size-2.5 text-success" />
                     ) : (
-                      <Minus className="size-2.5 text-ink-3" />
+                      <Minus className="size-2.5" />
                     )}
                     {name}
                   </Badge>
@@ -201,16 +214,15 @@ export function ModelBadge({
             </div>
           </div>
 
-          <p className="text-[0.68rem] leading-5 text-ink-3">
-            La selección se aplica a la próxima generación. Las API keys se leen
-            del entorno al iniciar Electron.
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            El cambio aplica en la próxima generación.
           </p>
         </div>
 
         {loading && (
-          <div className="flex items-center gap-2 border-t border-line px-4 py-2 text-[0.68rem] text-ink-3">
+          <div className="flex items-center gap-2 border-t border-border px-4 py-2 text-xs text-muted-foreground">
             <Loader2 className="size-3 animate-spin" />
-            Consultando el entorno local…
+            Consultando entorno local…
           </div>
         )}
       </PopoverContent>

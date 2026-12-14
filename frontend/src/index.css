@@ -5,8 +5,6 @@
 @import "@fontsource/ibm-plex-mono/500.css";
 @import "@fontsource/ibm-plex-mono/600.css";
 
-@custom-variant dark (&:is(.dark *));
-
 @theme inline {
   --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     "Segoe UI", Roboto, sans-serif;
@@ -14,20 +12,7 @@
   --font-heading: var(--font-sans);
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 
-  /* Backward-compatible editorial aliases */
-  --color-paper: var(--paper);
-  --color-paper-2: var(--paper-2);
-  --color-paper-3: var(--paper-3);
-  --color-ink: var(--ink);
-  --color-ink-2: var(--ink-2);
-  --color-ink-3: var(--ink-3);
-  --color-line: var(--line);
-  --color-line-strong: var(--line-strong);
-  --color-proof: var(--proof);
-  --color-proof-deep: var(--proof-deep);
-  --color-proof-soft: var(--proof-soft);
-
-  /* Semantic design tokens */
+  /* Semantic light-only neutral tokens */
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -40,24 +25,32 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-subtle-foreground: var(--subtle-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-soft: var(--destructive-soft);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
   --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
 
-  --color-sidebar: var(--card);
-  --color-sidebar-foreground: var(--foreground);
-  --color-sidebar-primary: var(--primary);
-  --color-sidebar-primary-foreground: var(--primary-foreground);
-  --color-sidebar-accent: var(--accent);
-  --color-sidebar-accent-foreground: var(--accent-foreground);
-  --color-sidebar-border: var(--border);
-  --color-sidebar-ring: var(--ring);
+  /* Backward-compatible aliases for untouched components */
+  --color-paper: var(--background);
+  --color-paper-2: var(--card);
+  --color-paper-3: var(--secondary);
+  --color-ink: var(--foreground);
+  --color-ink-2: var(--muted-foreground);
+  --color-ink-3: var(--subtle-foreground);
+  --color-line: var(--border);
+  --color-line-strong: var(--input);
+  --color-proof: var(--ring);
+  --color-proof-deep: var(--primary);
+  --color-proof-soft: var(--accent);
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -69,87 +62,54 @@
 }
 
 :root {
-  --background: #ffffff;
+  --background: #fafafa;
   --foreground: #09090b;
   --card: #ffffff;
   --card-foreground: #09090b;
   --popover: #ffffff;
   --popover-foreground: #09090b;
   --primary: #18181b;
-  --primary-foreground: #fafafa;
+  --primary-foreground: #ffffff;
   --secondary: #f4f4f5;
   --secondary-foreground: #18181b;
   --muted: #f4f4f5;
   --muted-foreground: #52525b;
+  --subtle-foreground: #71717a;
   --accent: #f4f4f5;
   --accent-foreground: #18181b;
   --destructive: #dc2626;
   --destructive-foreground: #fafafa;
+  --destructive-soft: #fef2f2;
   --border: #e4e4e7;
   --input: #d4d4d8;
-  --ring: #71717a;
+  --ring: #18181b;
   --success: #15803d;
+  --success-soft: #f0fdf4;
   --warning: #b45309;
+  --warning-soft: #fffbeb;
   --radius: 0.5rem;
 
-  /* Backward-compatible aliases onto neutral tokens */
+  /* Backward-compatible aliases onto light neutral tokens */
   --paper: var(--background);
   --paper-2: var(--card);
   --paper-3: var(--secondary);
   --ink: var(--foreground);
   --ink-2: var(--muted-foreground);
-  --ink-3: var(--muted-foreground);
+  --ink-3: var(--subtle-foreground);
   --line: var(--border);
   --line-strong: var(--input);
   --proof: var(--ring);
   --proof-deep: var(--primary);
   --proof-soft: var(--accent);
 
-  --dur-fast: 120ms;
-  --dur: 220ms;
-  --dur-slow: 420ms;
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* Motion tokens (Emil Kowalski design-engineering curves) */
+  --dur-fast: 140ms;
+  --dur: 200ms;
+  --dur-slow: 280ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 
   color-scheme: light;
-}
-
-.dark {
-  --background: #09090b;
-  --foreground: #fafafa;
-  --card: #111113;
-  --card-foreground: #fafafa;
-  --popover: #111113;
-  --popover-foreground: #fafafa;
-  --primary: #fafafa;
-  --primary-foreground: #18181b;
-  --secondary: #18181b;
-  --secondary-foreground: #fafafa;
-  --muted: #18181b;
-  --muted-foreground: #a1a1aa;
-  --accent: #27272a;
-  --accent-foreground: #fafafa;
-  --destructive: #ef4444;
-  --destructive-foreground: #fafafa;
-  --border: #27272a;
-  --input: #3f3f46;
-  --ring: #a1a1aa;
-  --success: #22c55e;
-  --warning: #f59e0b;
-
-  /* Backward-compatible aliases onto neutral tokens */
-  --paper: var(--background);
-  --paper-2: var(--card);
-  --paper-3: var(--secondary);
-  --ink: var(--foreground);
-  --ink-2: var(--muted-foreground);
-  --ink-3: var(--muted-foreground);
-  --line: var(--border);
-  --line-strong: var(--input);
-  --proof: var(--ring);
-  --proof-deep: var(--primary);
-  --proof-soft: var(--accent);
-
-  color-scheme: dark;
 }
 
 @layer base {
@@ -167,12 +127,12 @@
     margin: 0;
     min-height: 100svh;
     font-size: 0.9375rem;
-    line-height: 1.55;
+    line-height: 1.5;
     text-rendering: optimizeLegibility;
   }
 
   ::selection {
-    background: var(--accent);
+    background: #e4e4e7;
     color: var(--foreground);
   }
 
@@ -183,26 +143,11 @@
 }
 
 @layer components {
-  .label {
-    font-family: var(--font-mono);
-    font-size: 0.6875rem;
-    line-height: 1.2;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--muted-foreground);
-  }
-
-  .display {
-    font-family: var(--font-display);
-    font-weight: 600;
-    letter-spacing: -0.025em;
-  }
-
   .proof-grid {
-    background-color: var(--muted);
+    background-color: #f4f4f5;
     background-image: radial-gradient(
       circle,
-      color-mix(in srgb, var(--foreground) 10%, transparent) 1px,
+      rgb(9 9 11 / 0.08) 1px,
       transparent 1px
     );
     background-size: 20px 20px;
@@ -210,34 +155,8 @@
 
   .sheet-shadow {
     box-shadow:
-      0 1px 2px rgb(0 0 0 / 0.06),
-      0 12px 32px -12px rgb(0 0 0 / 0.14);
-  }
-
-  .stamp {
-    border: 1px solid currentColor;
-    border-radius: var(--radius-sm);
-    font-family: var(--font-mono);
-    font-size: 0.6875rem;
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    line-height: 1;
-    padding: 0.4rem 0.65rem;
-    text-transform: uppercase;
-  }
-
-  .rule-label {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    color: var(--muted-foreground);
-  }
-
-  .rule-label::after {
-    content: "";
-    height: 1px;
-    flex: 1;
-    background: var(--border);
+      0 1px 2px rgb(9 9 11 / 0.06),
+      0 12px 32px -12px rgb(9 9 11 / 0.12);
   }
 
   .scroll-slim {
@@ -246,26 +165,49 @@
   }
 
   .scroll-slim::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
+    width: 8px;
+    height: 8px;
   }
 
   .scroll-slim::-webkit-scrollbar-thumb {
     background: var(--input);
-    border: 3px solid transparent;
+    border: 2px solid transparent;
     border-radius: 9999px;
     background-clip: padding-box;
   }
 
-  .grain-overlay {
-    display: none;
+  .btn-press {
+    transition:
+      transform var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) ease,
+      border-color var(--dur-fast) ease,
+      color var(--dur-fast) ease;
   }
+
+  .btn-press:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+}
+
+@keyframes enterSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-enter {
+  animation: enterSlideUp 220ms var(--ease-out) both;
 }
 
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -278,6 +220,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .animate-enter,
+  .animate-rise {
+    animation: fadeOnly 160ms ease both;
+  }
+
   *,
   *::before,
   *::after {
@@ -285,5 +232,14 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+@keyframes fadeOnly {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }

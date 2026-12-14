@@ -1,29 +1,39 @@
 import { useState } from "react";
 import {
   ArrowRight,
-  Building2,
+  Check,
   ChevronDown,
   CircleAlert,
   Eraser,
   FileText,
-  Languages,
-  LayoutTemplate,
   Loader2,
   Plus,
+  SlidersHorizontal,
   Sparkles,
   Square,
-  UserRound,
 } from "lucide-react";
 
+import { GenerationStatus } from "@/components/generation-status";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { GenerationStatus } from "@/components/generation-status";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type {
   ConfigResponse,
@@ -110,6 +120,8 @@ export function BriefPanel({
   atsPassed,
 }: BriefPanelProps) {
   const [samplesOpen, setSamplesOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
   const trimmed = jobText.trim();
   const words = trimmed ? trimmed.split(/\s+/).length : 0;
   const characters = jobText.length;
@@ -127,379 +139,413 @@ export function BriefPanel({
 
   return (
     <section
-      className="scroll-slim min-h-0 overflow-y-auto border-line lg:border-r"
-      aria-labelledby="brief-title"
+      className="flex min-h-0 flex-col bg-card lg:h-full lg:overflow-hidden lg:border-r lg:border-border"
+      aria-label="Configuración y oferta laboral"
     >
-      <div className="p-4 sm:p-6 lg:p-7">
-        <div className="rule-label">
-          <span className="label">01 / Brief</span>
-        </div>
-
-        <h1
-          id="brief-title"
-          className="display mt-4 max-w-[12ch] text-[2.35rem] leading-[0.95] text-ink sm:text-[2.75rem]"
-        >
-          El puesto, palabra por palabra.
-        </h1>
-        <p className="mt-3 max-w-[54ch] font-mono text-[0.72rem] leading-6 text-ink-2">
-          Pegá la descripción completa. El agente extrae las keywords, ordena
-          tu experiencia y deja fuera lo que no está en tu perfil.
-        </p>
-
-        <div className="mt-6 border border-line bg-paper-2">
-          <div className="flex items-center justify-between gap-3 border-b border-line px-3 py-2">
-            <span className="label flex items-center gap-1.5">
-              <UserRound className="size-3" />
-              Perfil de origen
-            </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="gap-1.5 rounded-none px-2 font-mono text-[0.64rem] text-ink-2 hover:bg-paper-3 hover:text-ink"
-              onClick={onImportProfile}
-              disabled={profilesLoading}
+      {/* Compact quick-settings bar: always visible above the fold */}
+      <div className="border-b border-border px-4 py-3 sm:px-5">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1.4fr_1fr_0.85fr]">
+          <div className="min-w-0">
+            <label
+              htmlFor="profile-select"
+              className="mb-1 block text-[11px] font-medium text-muted-foreground"
             >
-              <Plus className="size-3" />
-              Importar JSON
-            </Button>
-          </div>
-          <div className="p-3">
-            <label htmlFor="profile-select" className="sr-only">
-              Elegir perfil
+              Perfil
             </label>
-            <select
-              id="profile-select"
-              value={profileId ?? ""}
-              onChange={(event) => onProfileChange(event.target.value)}
-              disabled={profilesLoading || profiles.length === 0}
-              className="w-full border border-line bg-paper px-2 py-2 font-mono text-[0.72rem] text-ink outline-none focus:border-proof disabled:text-ink-3"
-            >
-              {profiles.length === 0 ? (
-                <option value="">
-                  {profilesLoading ? "Cargando perfiles…" : "Sin perfiles"}
-                </option>
-              ) : (
-                profiles.map((profile) => (
-                  <option key={profile.id} value={profile.id}>
-                    {profile.name} — {profile.file}
-                  </option>
-                ))
-              )}
-            </select>
-            <p className="mt-2 font-mono text-[0.6rem] leading-5 text-ink-3">
-              data/profile.json + data/profiles/*.json. El perfil es la fuente:
-              el modelo selecciona y reformula, no copia todo.
-            </p>
-          </div>
-        </div>
-
-        <div className="mt-4 border border-line bg-paper-2">
-          <div className="flex items-center justify-between gap-3 border-b border-line px-3 py-2">
-            <span className="label flex items-center gap-1.5">
-              <LayoutTemplate className="size-3" />
-              Esquema y secciones
-            </span>
-            <span className="font-mono text-[0.6rem] text-ink-3 tabular-nums">
-              {selectedSections.length} activas
-            </span>
-          </div>
-          <div className="p-3">
-            <label htmlFor="cv-schema" className="sr-only">
-              Elegir esquema del CV
-            </label>
-            <select
-              id="cv-schema"
-              value={schemaId}
-              onChange={(event) =>
-                onSchemaChange(event.target.value as CvSchemaId)
-              }
-              disabled={generating || schemas.length === 0}
-              className="w-full border border-line bg-paper px-2 py-2 font-mono text-[0.72rem] text-ink outline-none focus:border-proof disabled:text-ink-3"
-            >
-              {schemas.map((schema) => (
-                <option key={schema.id} value={schema.id}>
-                  {schema.name}
-                </option>
-              ))}
-            </select>
-            {activeSchema?.description && (
-              <p className="mt-2 font-mono text-[0.6rem] leading-5 text-ink-3">
-                {activeSchema.description}
-              </p>
-            )}
-
-            <div className="mt-3 grid grid-cols-2 gap-1.5">
-              {availableSections.map((section) => {
-                const checked = selectedSections.includes(section.key);
-                return (
-                  <label
-                    key={section.key}
-                    className="flex cursor-pointer items-center gap-2 border border-line bg-paper px-2 py-1.5 font-mono text-[0.64rem] text-ink-2 transition-colors hover:border-proof/60 has-[:checked]:border-ink has-[:checked]:text-ink"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      disabled={generating}
-                      onChange={() => onToggleSection(section.key)}
-                      className="size-3 accent-proof-deep"
-                    />
-                    <span className="truncate">{section.label}</span>
-                  </label>
-                );
-              })}
-            </div>
-
-            <label className="mt-2.5 flex cursor-pointer items-center gap-2 border-t border-line pt-2.5 font-mono text-[0.62rem] text-ink-2">
-              <input
-                type="checkbox"
-                checked={includeTechLinks}
-                disabled={generating}
-                onChange={(event) =>
-                  onIncludeTechLinksChange(event.target.checked)
-                }
-                className="size-3 accent-proof-deep"
-              />
-              <span>Mostrar links técnicos (GitHub / Portfolio)</span>
-            </label>
-
-            <label className="mt-2 flex cursor-pointer items-center gap-2 font-mono text-[0.62rem] text-ink-2">
-              <input
-                type="checkbox"
-                checked={useJudge}
-                disabled={generating}
-                onChange={(event) => onUseJudgeChange(event.target.checked)}
-                className="size-3 accent-proof-deep"
-              />
-              <span>Validar con juez ATS independiente (+1 llamada LLM)</span>
-            </label>
-          </div>
-        </div>
-
-        <div className="mt-4 border border-line bg-paper-2">
-          <div className="flex items-center justify-between gap-3 border-b border-line px-3 py-2">
-            <span className="label flex items-center gap-1.5">
-              <Building2 className="size-3" />
-              Empresa (opcional)
-            </span>
-            <span className="font-mono text-[0.6rem] text-ink-3">
-              Personaliza el resumen
-            </span>
-          </div>
-          <div className="grid gap-2 p-3">
-            <label htmlFor="company-name" className="sr-only">
-              Nombre de la empresa
-            </label>
-            <input
-              id="company-name"
-              value={companyName}
-              onChange={(event) => onCompanyNameChange(event.target.value)}
-              placeholder="Nombre de la empresa"
-              maxLength={160}
-              disabled={generating}
-              className="w-full border border-line bg-paper px-2 py-2 font-mono text-[0.72rem] text-ink outline-none placeholder:text-ink-3 focus:border-proof disabled:text-ink-3"
-            />
-            <label htmlFor="company-url" className="sr-only">
-              URL del sitio de la empresa
-            </label>
-            <input
-              id="company-url"
-              type="url"
-              value={companyUrl}
-              onChange={(event) => onCompanyUrlChange(event.target.value)}
-              placeholder="https://empresa.com"
-              maxLength={500}
-              disabled={generating}
-              spellCheck={false}
-              className="w-full border border-line bg-paper px-2 py-2 font-mono text-[0.72rem] text-ink outline-none placeholder:text-ink-3 focus:border-proof disabled:text-ink-3"
-            />
-            <p className="font-mono text-[0.6rem] leading-5 text-ink-3">
-              Si agregás la URL, se descarga el sitio y se usa solo como contexto
-              para orientar el resumen. No agrega experiencia al perfil.
-            </p>
-          </div>
-        </div>
-
-        <div className="mt-4 border border-line bg-paper-2">
-          <div className="flex items-center justify-between gap-3 border-b border-line px-3 py-2">
-            <span className="label flex items-center gap-1.5">
-              <Languages className="size-3" />
-              Idioma del CV
-            </span>
-            <span className="font-mono text-[0.6rem] text-ink-3">
-              Auto / ES / EN
-            </span>
-          </div>
-          <div className="p-3">
-            <label htmlFor="cv-lang" className="sr-only">
-              Elegir idioma del CV
-            </label>
-            <select
-              id="cv-lang"
-              value={lang}
-              onChange={(event) =>
-                onLangChange(event.target.value as CvLanguageOption)
-              }
-              disabled={generating}
-              className="w-full border border-line bg-paper px-2 py-2 font-mono text-[0.72rem] text-ink outline-none focus:border-proof disabled:text-ink-3"
-            >
-              <option value="auto">Automático (según el puesto)</option>
-              <option value="es">Español</option>
-              <option value="en">English</option>
-            </select>
-            <p className="mt-2 font-mono text-[0.6rem] leading-5 text-ink-3">
-              En inglés se usan los equivalentes _en del perfil para títulos,
-              proyectos, educación e idiomas.
-            </p>
-          </div>
-        </div>
-
-        <div className="mt-4 border border-line bg-paper-2 transition-colors focus-within:border-proof">
-          <div className="flex items-center justify-between gap-3 border-b border-line px-3 py-2">
-            <label htmlFor="job-description" className="label cursor-pointer">
-              Descripción del puesto
-            </label>
-            <span className="font-mono text-[0.62rem] text-ink-3 tabular-nums">
-              {words} palabras · {characters} caracteres
-            </span>
-          </div>
-
-          <Textarea
-            id="job-description"
-            value={jobText}
-            onChange={(event) => onJobTextChange(event.target.value)}
-            placeholder="Pegá acá la descripción del puesto…"
-            spellCheck={false}
-            className="h-[250px] max-h-[250px] resize-none overflow-y-auto rounded-none border-0 bg-transparent p-4 font-mono text-sm leading-6 text-ink shadow-none placeholder:text-ink-3 focus-visible:border-0 focus-visible:ring-0 [field-sizing:fixed]"
-          />
-
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-2 py-1.5">
-            <div className="flex items-center gap-1">
-              {samples.length > 0 ? (
-                <Popover open={samplesOpen} onOpenChange={setSamplesOpen}>
-                  <PopoverTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="gap-1.5 rounded-none px-2 font-mono text-[0.64rem] text-ink-2 hover:bg-paper-3 hover:text-ink"
-                      disabled={generating}
-                    >
-                      <FileText className="size-3" />
-                      Cargar ejemplo
-                      <ChevronDown className="size-3 opacity-70" />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent
-                    align="start"
-                    sideOffset={6}
-                    className="w-80 rounded-none border-line bg-paper p-0 shadow-md"
-                  >
-                    <div className="border-b border-line bg-paper-2 px-3 py-2">
-                      <p className="label">Escenarios de prueba ATS</p>
-                      <p className="mt-0.5 font-mono text-[0.58rem] text-ink-3">
-                        Elegí un puesto de alto, medio o bajo encaje.
-                      </p>
-                    </div>
-                    <ul className="max-h-72 divide-y divide-line overflow-y-auto">
-                      {samples.map((sample) => {
-                        const fitStyle =
-                          sample.expected_fit === "alto"
-                            ? "border-ink bg-ink text-paper-2"
-                            : sample.expected_fit === "medio"
-                              ? "border-ink-2 bg-paper-2 text-ink"
-                              : "border-proof bg-proof-soft/50 text-proof-deep";
-                        return (
-                          <li key={sample.id}>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onLoadSample(sample);
-                                setSamplesOpen(false);
-                              }}
-                              className="w-full px-3 py-2 text-left transition-colors hover:bg-paper-2"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-mono text-[0.66rem] text-ink">
-                                  {sample.title}
-                                </span>
-                                <span
-                                  className={cn(
-                                    "shrink-0 border px-1.5 py-0.5 font-mono text-[0.56rem] uppercase",
-                                    fitStyle,
-                                  )}
-                                >
-                                  {sample.expected_fit}
-                                </span>
-                              </div>
-                              <p className="mt-0.5 font-mono text-[0.58rem] leading-4 text-ink-3">
-                                {sample.description}
-                              </p>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </PopoverContent>
-                </Popover>
-              ) : (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="gap-1.5 rounded-none px-2 font-mono text-[0.64rem] text-ink-2 hover:bg-paper-3 hover:text-ink"
-                  onClick={() => onLoadSample()}
+            <div className="flex items-center gap-1.5">
+              <div className="relative min-w-0 flex-1">
+                <select
+                  id="profile-select"
+                  value={profileId ?? ""}
+                  onChange={(event) => onProfileChange(event.target.value)}
+                  disabled={profilesLoading || profiles.length === 0}
+                  className="h-9 w-full appearance-none rounded-lg border border-input bg-background pr-7 pl-2.5 text-xs text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
                 >
-                  <FileText className="size-3" />
-                  Cargar ejemplo
-                </Button>
-              )}
+                  {profiles.length === 0 ? (
+                    <option value="">
+                      {profilesLoading ? "Cargando…" : "Sin perfiles"}
+                    </option>
+                  ) : (
+                    profiles.map((profile) => (
+                      <option key={profile.id} value={profile.id}>
+                        {profile.name} ({profile.file})
+                      </option>
+                    ))
+                  )}
+                </select>
+                <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              </div>
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    className="btn-press size-9 shrink-0 rounded-lg"
+                    onClick={onImportProfile}
+                    disabled={profilesLoading}
+                    aria-label="Importar JSON"
+                  >
+                    <Plus className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Importar perfil JSON</TooltipContent>
+              </Tooltip>
+            </div>
+          </div>
+
+          <div className="min-w-0">
+            <label
+              htmlFor="cv-schema"
+              className="mb-1 block text-[11px] font-medium text-muted-foreground"
+            >
+              Esquema
+            </label>
+            <div className="relative">
+              <select
+                id="cv-schema"
+                value={schemaId}
+                onChange={(event) =>
+                  onSchemaChange(event.target.value as CvSchemaId)
+                }
+                disabled={generating || schemas.length === 0}
+                className="h-9 w-full appearance-none rounded-lg border border-input bg-background pr-7 pl-2.5 text-xs text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
+              >
+                {schemas.map((schema) => (
+                  <option key={schema.id} value={schema.id}>
+                    {schema.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            </div>
+          </div>
+
+          <div className="min-w-0">
+            <label
+              htmlFor="cv-lang"
+              className="mb-1 block text-[11px] font-medium text-muted-foreground"
+            >
+              Idioma
+            </label>
+            <div className="relative">
+              <select
+                id="cv-lang"
+                value={lang}
+                onChange={(event) =>
+                  onLangChange(event.target.value as CvLanguageOption)
+                }
+                disabled={generating}
+                className="h-9 w-full appearance-none rounded-lg border border-input bg-background pr-7 pl-2.5 text-xs text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
+              >
+                <option value="auto">Automático</option>
+                <option value="es">Español</option>
+                <option value="en">English</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Main flexible workspace: job description fills available space with zero outer scroll */}
+      <div className="flex min-h-0 flex-1 flex-col px-4 pt-3.5 pb-3 sm:px-5">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <label
+            htmlFor="job-description"
+            className="text-sm font-medium text-foreground"
+          >
+            Descripción del puesto
+          </label>
+
+          <div className="flex items-center gap-1">
+            {samples.length > 0 ? (
+              <Popover open={samplesOpen} onOpenChange={setSamplesOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="btn-press h-7 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+                    disabled={generating}
+                  >
+                    <FileText className="size-3.5" />
+                    Cargar ejemplo
+                    <ChevronDown className="size-3 opacity-70" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent
+                  align="end"
+                  sideOffset={6}
+                  className="w-80 rounded-lg border-border bg-popover p-0 shadow-lg"
+                >
+                  <div className="border-b border-border px-3 py-2.5">
+                    <p className="text-xs font-medium text-foreground">
+                      Ofertas de ejemplo
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      Escenarios de alto, medio o bajo encaje ATS.
+                    </p>
+                  </div>
+                  <ul className="max-h-72 divide-y divide-border overflow-y-auto">
+                    {samples.map((sample) => {
+                      const fitStyle =
+                        sample.expected_fit === "alto"
+                          ? "border-success/25 bg-success-soft text-success"
+                          : sample.expected_fit === "medio"
+                            ? "border-warning/30 bg-warning-soft text-warning"
+                            : "border-destructive/25 bg-destructive-soft text-destructive";
+                      return (
+                        <li key={sample.id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onLoadSample(sample);
+                              setSamplesOpen(false);
+                            }}
+                            className="w-full px-3 py-2.5 text-left transition-colors hover:bg-muted/60"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-medium text-foreground">
+                                {sample.title}
+                              </span>
+                              <Badge
+                                variant="outline"
+                                className={cn(
+                                  "shrink-0 rounded-md px-1.5 py-0 font-mono text-[10px] uppercase",
+                                  fitStyle,
+                                )}
+                              >
+                                {sample.expected_fit}
+                              </Badge>
+                            </div>
+                            <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
+                              {sample.description}
+                            </p>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </PopoverContent>
+              </Popover>
+            ) : (
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="gap-1.5 rounded-none px-2 font-mono text-[0.64rem] text-ink-2 hover:bg-paper-3 hover:text-ink"
-                onClick={onClear}
-                disabled={!jobText}
+                className="btn-press h-7 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+                onClick={() => onLoadSample()}
+                disabled={generating}
               >
-                <Eraser className="size-3" />
-                Limpiar
+                <FileText className="size-3.5" />
+                Cargar ejemplo
               </Button>
-            </div>
-            <span className="pr-1 font-mono text-[0.6rem] text-ink-3">
-              ⌘/Ctrl + Enter
-            </span>
+            )}
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="btn-press h-7 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+              onClick={onClear}
+              disabled={!jobText || generating}
+            >
+              <Eraser className="size-3.5" />
+              Limpiar
+            </Button>
           </div>
         </div>
 
-        <div className="mt-4 flex gap-2">
+        <Textarea
+          id="job-description"
+          value={jobText}
+          onChange={(event) => onJobTextChange(event.target.value)}
+          placeholder="Pegá acá la descripción completa del puesto (requisitos, responsabilidades, tecnologías)…"
+          spellCheck={false}
+          className="scroll-slim min-h-[160px] flex-1 resize-none overflow-y-auto rounded-lg border border-input bg-background px-3.5 py-3 text-sm leading-relaxed text-foreground shadow-none placeholder:text-muted-foreground/75 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/12 [field-sizing:fixed]"
+        />
+
+        <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <span className="font-mono tabular-nums">
+            {words} palabras · {characters} caracteres
+          </span>
+          <span className="font-mono">
+            ⌘/Ctrl + Enter<span className="hidden sm:inline"> para generar</span>
+          </span>
+        </div>
+
+        {/* Collapsible advanced options: closed by default so zero-scroll is preserved */}
+        <Collapsible
+          open={advancedOpen}
+          onOpenChange={setAdvancedOpen}
+          className="mt-2.5"
+        >
+          <CollapsibleTrigger asChild>
+            <button
+              type="button"
+              className="btn-press flex w-full items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-left text-xs text-foreground transition-colors hover:bg-muted/70"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <SlidersHorizontal className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="font-medium">Opciones avanzadas</span>
+                <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
+                  · {selectedSections.length} secciones
+                  {useJudge ? " · Juez ATS" : ""}
+                  {companyName.trim() ? ` · ${companyName.trim()}` : ""}
+                </span>
+              </span>
+              <ChevronDown
+                className={cn(
+                  "size-3.5 shrink-0 text-muted-foreground transition-transform duration-200",
+                  advancedOpen && "rotate-180",
+                )}
+              />
+            </button>
+          </CollapsibleTrigger>
+
+          <CollapsibleContent className="scroll-slim mt-2 max-h-72 space-y-3 overflow-y-auto rounded-lg border border-border bg-background p-3">
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-xs font-medium text-foreground">
+                  Secciones del CV
+                </span>
+                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {selectedSections.length}/{availableSections.length}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {availableSections.map((section) => {
+                  const active = selectedSections.includes(section.key);
+                  return (
+                    <button
+                      key={section.key}
+                      type="button"
+                      disabled={generating}
+                      aria-pressed={active}
+                      onClick={() => onToggleSection(section.key)}
+                      className={cn(
+                        "btn-press inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors",
+                        active
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-card text-muted-foreground hover:border-input hover:text-foreground",
+                        generating && "pointer-events-none opacity-50",
+                      )}
+                    >
+                      {active && <Check className="size-3" />}
+                      <span>{section.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2 border-t border-border pt-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <label
+                  htmlFor="switch-tech-links"
+                  className="cursor-pointer text-xs text-foreground"
+                >
+                  Mostrar links técnicos (GitHub / Portfolio)
+                </label>
+                <Switch
+                  id="switch-tech-links"
+                  size="sm"
+                  checked={includeTechLinks}
+                  disabled={generating}
+                  onCheckedChange={onIncludeTechLinksChange}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <label
+                  htmlFor="switch-judge"
+                  className="cursor-pointer text-xs text-foreground"
+                >
+                  Validar con juez ATS independiente (+1 llamada)
+                </label>
+                <Switch
+                  id="switch-judge"
+                  size="sm"
+                  checked={useJudge}
+                  disabled={generating}
+                  onCheckedChange={onUseJudgeChange}
+                />
+              </div>
+            </div>
+
+            <div className="border-t border-border pt-2.5">
+              <span className="mb-1.5 block text-xs font-medium text-foreground">
+                Empresa (opcional, orienta el resumen)
+              </span>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="company-name" className="sr-only">
+                    Nombre de la empresa
+                  </label>
+                  <input
+                    id="company-name"
+                    value={companyName}
+                    onChange={(event) => onCompanyNameChange(event.target.value)}
+                    placeholder="Nombre de la empresa"
+                    maxLength={160}
+                    disabled={generating}
+                    className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="company-url" className="sr-only">
+                    URL del sitio de la empresa
+                  </label>
+                  <input
+                    id="company-url"
+                    type="url"
+                    value={companyUrl}
+                    onChange={(event) => onCompanyUrlChange(event.target.value)}
+                    placeholder="https://empresa.com"
+                    maxLength={500}
+                    disabled={generating}
+                    spellCheck={false}
+                    className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
+                  />
+                </div>
+              </div>
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
+      </div>
+
+      {/* Sticky action & progress footer: always visible without scrolling */}
+      <div className="border-t border-border bg-card px-4 py-3 sm:px-5">
+        <div className="flex items-center gap-2">
           <Button
             type="button"
-            className="h-12 flex-1 justify-between gap-3 rounded-none bg-proof-deep px-4 font-mono text-[0.67rem] font-normal tracking-[0.14em] text-paper-2 uppercase hover:bg-proof disabled:bg-line-strong disabled:text-ink-3"
+            className="btn-press h-10 flex-1 justify-between rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground shadow-xs hover:bg-primary/90"
             onClick={onGenerate}
             disabled={generating}
             aria-busy={generating}
           >
             <span className="flex items-center gap-2">
               {generating ? (
-                <Loader2 className="size-3.5 animate-spin" />
+                <Loader2 className="size-4 animate-spin" />
               ) : (
-                <Sparkles className="size-3.5" />
+                <Sparkles className="size-4" />
               )}
               {generating
-                ? "Generando CV"
+                ? "Generando CV…"
                 : status === "error"
                   ? "Reintentar"
                   : "Generar CV"}
             </span>
-            <ArrowRight className="size-3.5" />
+            <ArrowRight className="size-4 opacity-80" />
           </Button>
 
           {generating && (
             <Button
               type="button"
               variant="outline"
-              className="h-12 gap-2 rounded-none border-line bg-paper-2 px-3 font-mono text-[0.62rem] tracking-[0.1em] text-ink-2 uppercase hover:bg-paper-3 hover:text-ink"
+              className="btn-press h-10 gap-1.5 rounded-lg px-3 text-xs"
               onClick={onCancel}
             >
               <Square className="size-3" />
@@ -508,34 +554,30 @@ export function BriefPanel({
           )}
         </div>
 
-        <div className="mt-2 flex items-center justify-between gap-3">
-          <span className="font-mono text-[0.6rem] text-ink-3">
-            {config?.ok
-              ? `Se usará ${modelLabel}`
-              : "Configurá una API key para generar"}
+        <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <span className="truncate font-mono">
+            {config?.ok ? modelLabel : "Configurá una API key para generar"}
           </span>
-          <span className="font-mono text-[0.6rem] text-ink-3">
-            Local · sin servidor
-          </span>
+          <span className="shrink-0">100% local</span>
         </div>
 
         {error && (
           <Alert
             variant="destructive"
-            className="mt-4 rounded-none border-proof/50 bg-proof-soft/40 text-ink"
+            className="animate-enter mt-2.5 rounded-lg border-destructive/25 bg-destructive-soft text-foreground"
           >
-            <CircleAlert className="size-4 text-proof-deep" />
-            <AlertTitle className="font-mono text-[0.66rem] tracking-[0.12em] uppercase">
-              No se pudo generar
+            <CircleAlert className="size-4 text-destructive" />
+            <AlertTitle className="text-xs font-semibold">
+              No se pudo generar el CV
             </AlertTitle>
-            <AlertDescription className="mt-1 font-mono text-[0.66rem] leading-5 break-words text-ink-2">
+            <AlertDescription className="mt-1 text-xs leading-relaxed break-words text-muted-foreground">
               <p>{error.split("\n")[0]}</p>
               {error.includes("\n") && (
-                <details className="mt-2">
-                  <summary className="cursor-pointer text-ink-3">
+                <details className="mt-1.5">
+                  <summary className="cursor-pointer text-[11px] font-medium text-foreground">
                     Detalle técnico
                   </summary>
-                  <pre className="mt-1 max-h-44 overflow-auto whitespace-pre-wrap break-words font-mono text-[0.62rem] leading-5 text-ink-2">
+                  <pre className="mt-1 max-h-36 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-muted-foreground">
                     {error}
                   </pre>
                 </details>

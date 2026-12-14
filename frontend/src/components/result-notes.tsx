@@ -2,7 +2,14 @@ import { Check, CircleAlert } from "lucide-react";
 
 import { FeedbackNotes } from "@/components/feedback-notes";
 import { Badge } from "@/components/ui/badge";
-import { Separator } from "@/components/ui/separator";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import type { CvResult } from "@/types/cv-agent";
 
@@ -10,167 +17,350 @@ export function ResultNotes({ result }: { result: CvResult }) {
   const failed = result.checks.filter((check) => !check.passed);
   const judge = result.judge;
   const judgeActive = Boolean(judge?.evaluated && judge.score !== null);
+
   const verdictMeta =
     judge?.verdict === "alto"
-      ? { label: "Probabilidad alta", className: "bg-ink text-paper-2" }
+      ? {
+          label: "Probabilidad alta",
+          className: "border-success/25 bg-success-soft text-success",
+        }
       : judge?.verdict === "medio"
-        ? { label: "Probabilidad media", className: "border border-ink bg-paper text-ink" }
+        ? {
+            label: "Probabilidad media",
+            className: "border-warning/30 bg-warning-soft text-warning",
+          }
         : judge?.verdict === "bajo"
-          ? { label: "Probabilidad baja", className: "bg-proof-deep text-paper-2" }
+          ? {
+              label: "Probabilidad baja",
+              className:
+                "border-destructive/25 bg-destructive-soft text-destructive",
+            }
           : null;
 
   const statusTag = (status: "met" | "partial" | "missing") => {
     if (status === "met") {
-      return { label: "Cumplido", className: "border-ink bg-ink text-paper-2" };
+      return {
+        label: "Cumplido",
+        className: "border-success/25 bg-success-soft text-success",
+      };
     }
     if (status === "partial") {
-      return { label: "Parcial", className: "border-ink-2 bg-paper text-ink-2" };
+      return {
+        label: "Parcial",
+        className: "border-warning/30 bg-warning-soft text-warning",
+      };
     }
     return {
       label: "Faltante",
-      className: "border-proof bg-proof-soft/50 text-proof-deep",
+      className: "border-destructive/25 bg-destructive-soft text-destructive",
     };
   };
 
-  return (
-    <section className="w-full">
-      <div className="rule-label">
-        <span className="label">Notas del proof</span>
-      </div>
+  const scoreBarColor =
+    result.ats_score >= 75
+      ? "bg-success"
+      : result.ats_score >= 50
+        ? "bg-warning"
+        : "bg-destructive";
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Badge
-          className={cn(
-            "gap-1.5 rounded-none px-2 py-1 font-mono text-[0.62rem] font-normal tracking-[0.12em] uppercase",
-            result.ats_passed
-              ? "bg-ink text-paper-2"
-              : "bg-proof-deep text-paper-2",
-          )}
-        >
-          {result.ats_passed ? (
-            <Check className="size-2.5" />
-          ) : (
-            <CircleAlert className="size-2.5" />
-          )}
-          {result.ats_passed ? "ATS técnico pass" : "ATS técnico review"}
-        </Badge>
-        {verdictMeta && (
+  return (
+    <section className="animate-enter w-full space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <Badge
+            variant="outline"
             className={cn(
-              "rounded-none px-2 py-1 font-mono text-[0.62rem] font-normal tracking-[0.12em] uppercase",
-              verdictMeta.className,
+              "gap-1.5 rounded-md px-2.5 py-0.5 text-xs font-medium",
+              result.ats_passed
+                ? "border-success/25 bg-success-soft text-success"
+                : "border-warning/30 bg-warning-soft text-warning",
             )}
           >
-            Juez: {verdictMeta.label}
+            {result.ats_passed ? (
+              <Check className="size-3" />
+            ) : (
+              <CircleAlert className="size-3" />
+            )}
+            {result.ats_passed ? "ATS técnico verificado" : "ATS técnico con avisos"}
           </Badge>
-        )}
-        <span className="font-mono text-[0.65rem] text-ink-3">
+
+          {verdictMeta && (
+            <Badge
+              variant="outline"
+              className={cn(
+                "rounded-md px-2.5 py-0.5 text-xs font-medium",
+                verdictMeta.className,
+              )}
+            >
+              {verdictMeta.label}
+            </Badge>
+          )}
+        </div>
+
+        <span className="font-mono text-xs text-muted-foreground tabular-nums">
           {result.keywords.length} keywords · {result.gaps.length} faltantes ·{" "}
           {result.lang.toUpperCase()}
           {result.schema?.name ? ` · ${result.schema.name}` : ""}
         </span>
       </div>
 
-      <div className="mt-3 border border-line bg-paper-2 px-3 py-2.5">
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="label">
-            {judgeActive
-              ? "Probabilidad de filtro (Juez ATS)"
-              : "Score ATS técnico"}
-          </span>
-          <span className="font-mono text-[0.72rem] text-ink tabular-nums">
-            {result.ats_score}/100
-          </span>
-        </div>
-        <div
-          className="mt-2 h-1 w-full bg-line"
-          role="meter"
-          aria-label={
-            judgeActive
-              ? "Probabilidad de filtro (Juez ATS)"
-              : "Score ATS técnico"
-          }
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={result.ats_score}
-        >
-          <div
-            className="h-full bg-proof"
-            style={{ width: `${Math.max(0, Math.min(100, result.ats_score))}%` }}
-          />
-        </div>
+      <Tabs defaultValue="summary" className="w-full">
+        <TabsList className="w-full justify-start sm:w-fit">
+          <TabsTrigger value="summary">Resumen y puntaje</TabsTrigger>
+          <TabsTrigger value="requirements">Requisitos</TabsTrigger>
+          <TabsTrigger value="feedback">Selección y keywords</TabsTrigger>
+        </TabsList>
 
-        {judgeActive && judge ? (
-          <>
-            {judge.summary && (
-              <p className="mt-2 font-mono text-[0.66rem] leading-5 text-ink">
-                {judge.summary}
-              </p>
-            )}
-            <p className="mt-1 font-mono text-[0.6rem] leading-5 text-ink-3">
-              Evaluado sobre el texto real del PDF contra el aviso
-              {judge.model ? ` (${judge.model})` : ""}.
-              {typeof result.technical_score === "number"
-                ? ` Chequeo técnico determinístico: ${result.technical_score}/100.`
-                : ""}
-            </p>
-            {judge.rubric && (
-              <ul className="mt-2.5 grid gap-1.5 border-t border-line pt-2.5 sm:grid-cols-2">
-                <li className="flex items-baseline justify-between gap-2 font-mono text-[0.62rem]">
-                  <span className="text-ink-2">Requisitos excluyentes</span>
-                  <span className="text-ink tabular-nums">
-                    {judge.rubric.must_have_score}/40
+        <TabsContent value="summary" className="mt-3 space-y-4">
+          <Card size="sm">
+            <CardHeader className="border-b border-border">
+              <div className="flex items-baseline justify-between gap-3">
+                <div>
+                  <CardTitle>
+                    {judgeActive
+                      ? "Evaluación del Juez ATS"
+                      : "Score ATS técnico"}
+                  </CardTitle>
+                  <CardDescription className="mt-0.5 text-xs">
+                    {judgeActive && judge
+                      ? `Evaluado sobre el texto extraído del PDF${
+                          judge.model ? ` (${judge.model})` : ""
+                        }.`
+                      : "Basado en estructura, keywords, hechos, experiencia y herramientas."}
+                  </CardDescription>
+                </div>
+                <div className="text-right">
+                  <span className="font-mono text-xl font-semibold text-foreground tabular-nums">
+                    {result.ats_score}
                   </span>
-                </li>
-                <li className="flex items-baseline justify-between gap-2 font-mono text-[0.62rem]">
-                  <span className="text-ink-2">Experiencia y encaje</span>
-                  <span className="text-ink tabular-nums">
-                    {judge.rubric.experience_score}/25
+                  <span className="font-mono text-xs text-muted-foreground">
+                    /100
                   </span>
-                </li>
-                <li className="flex items-baseline justify-between gap-2 font-mono text-[0.62rem]">
-                  <span className="text-ink-2">Keywords y herramientas</span>
-                  <span className="text-ink tabular-nums">
-                    {judge.rubric.skills_keywords_score}/20
-                  </span>
-                </li>
-                <li className="flex items-baseline justify-between gap-2 font-mono text-[0.62rem]">
-                  <span className="text-ink-2">Claridad y adecuación</span>
-                  <span className="text-ink tabular-nums">
-                    {judge.rubric.clarity_fit_score}/15
-                  </span>
-                </li>
-              </ul>
-            )}
+                </div>
+              </div>
+            </CardHeader>
 
-            {(judge.must_have.length > 0 || judge.nice_to_have.length > 0) && (
-              <div className="mt-3 grid gap-4 border-t border-line pt-3 lg:grid-cols-2">
-                {judge.must_have.length > 0 && (
-                  <div>
-                    <p className="label">Requisitos excluyentes</p>
-                    <ul className="mt-2 space-y-2">
+            <CardContent className="space-y-3">
+              <div
+                className="h-2 w-full overflow-hidden rounded-full bg-muted"
+                role="meter"
+                aria-label={
+                  judgeActive
+                    ? "Probabilidad de filtro (Juez ATS)"
+                    : "Score ATS técnico"
+                }
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={result.ats_score}
+              >
+                <div
+                  className={cn(
+                    "h-full rounded-full transition-[width] duration-300",
+                    scoreBarColor,
+                  )}
+                  style={{
+                    width: `${Math.max(0, Math.min(100, result.ats_score))}%`,
+                  }}
+                />
+              </div>
+
+              {judgeActive && judge ? (
+                <>
+                  {judge.summary && (
+                    <p className="text-sm leading-relaxed text-foreground">
+                      {judge.summary}
+                    </p>
+                  )}
+
+                  {typeof result.technical_score === "number" && (
+                    <p className="font-mono text-xs text-muted-foreground tabular-nums">
+                      Chequeo técnico determinístico del PDF:{" "}
+                      {result.technical_score}/100
+                    </p>
+                  )}
+
+                  {judge.rubric && (
+                    <ul className="grid gap-2 border-t border-border pt-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <li className="rounded-md border border-border bg-muted/35 px-3 py-2">
+                        <p className="text-[11px] text-muted-foreground">
+                          Excluyentes
+                        </p>
+                        <p className="mt-0.5 font-mono text-sm font-medium text-foreground tabular-nums">
+                          {judge.rubric.must_have_score}/40
+                        </p>
+                      </li>
+                      <li className="rounded-md border border-border bg-muted/35 px-3 py-2">
+                        <p className="text-[11px] text-muted-foreground">
+                          Experiencia
+                        </p>
+                        <p className="mt-0.5 font-mono text-sm font-medium text-foreground tabular-nums">
+                          {judge.rubric.experience_score}/25
+                        </p>
+                      </li>
+                      <li className="rounded-md border border-border bg-muted/35 px-3 py-2">
+                        <p className="text-[11px] text-muted-foreground">
+                          Keywords
+                        </p>
+                        <p className="mt-0.5 font-mono text-sm font-medium text-foreground tabular-nums">
+                          {judge.rubric.skills_keywords_score}/20
+                        </p>
+                      </li>
+                      <li className="rounded-md border border-border bg-muted/35 px-3 py-2">
+                        <p className="text-[11px] text-muted-foreground">
+                          Claridad y rubro
+                        </p>
+                        <p className="mt-0.5 font-mono text-sm font-medium text-foreground tabular-nums">
+                          {judge.rubric.clarity_fit_score}/15
+                        </p>
+                      </li>
+                    </ul>
+                  )}
+
+                  {judge.recommendations.length > 0 && (
+                    <div className="border-t border-border pt-3">
+                      <p className="mb-2 text-xs font-medium text-foreground">
+                        Recomendaciones accionables
+                      </p>
+                      <ul className="space-y-1.5">
+                        {judge.recommendations.map((rec) => (
+                          <li
+                            key={rec}
+                            className="border-l-2 border-primary/40 pl-3 text-xs leading-relaxed text-muted-foreground"
+                          >
+                            {rec}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </>
+              ) : (
+                judge?.error && (
+                  <p className="text-xs text-destructive">
+                    Juez ATS no disponible: {judge.error}
+                  </p>
+                )
+              )}
+
+              {result.score_components && result.score_components.length > 0 && (
+                <details className="border-t border-border pt-2.5">
+                  <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
+                    Ver desglose técnico determinístico
+                  </summary>
+                  <ul className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                    {result.score_components.map((component) => (
+                      <li
+                        key={component.name}
+                        className="flex items-baseline justify-between gap-2 rounded-md bg-muted/40 px-2.5 py-1.5 text-xs"
+                      >
+                        <span className="text-muted-foreground">
+                          {component.name}
+                        </span>
+                        <span className="shrink-0 font-mono font-medium text-foreground tabular-nums">
+                          {component.points}/{component.weight}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </CardContent>
+          </Card>
+
+          {failed.length > 0 && (
+            <div className="space-y-1.5 rounded-lg border border-destructive/25 bg-destructive-soft p-3">
+              {failed.map((check) => (
+                <p
+                  key={check.name}
+                  className="text-xs leading-relaxed text-foreground"
+                >
+                  <span className="font-medium text-destructive">
+                    {check.name}:
+                  </span>{" "}
+                  {check.detail || "no pasó la verificación"}
+                </p>
+              ))}
+            </div>
+          )}
+
+          {result.company && (
+            <Card size="sm">
+              <CardHeader className="border-b border-border">
+                <div className="flex items-baseline justify-between gap-2">
+                  <CardTitle className="text-sm">
+                    Contexto de empresa · {result.company.name}
+                  </CardTitle>
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {result.company.researched ? "investigada" : "no disponible"}
+                  </span>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-2 text-xs">
+                {result.company.facts.length > 0 && (
+                  <ul className="space-y-1 border-l-2 border-border pl-3 text-muted-foreground">
+                    {result.company.facts.map((fact) => (
+                      <li key={fact}>{fact}</li>
+                    ))}
+                  </ul>
+                )}
+                {result.company.summary_angle && (
+                  <p className="text-muted-foreground">
+                    <span className="font-medium text-foreground">
+                      Ángulo del resumen:{" "}
+                    </span>
+                    {result.company.summary_angle}
+                  </p>
+                )}
+                {!result.company.researched && result.company.error && (
+                  <p className="text-destructive">{result.company.error}</p>
+                )}
+                {result.feedback?.company?.reason && (
+                  <p className="text-muted-foreground">
+                    {result.feedback.company.reason}
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
+
+        <TabsContent value="requirements" className="mt-3">
+          {judgeActive &&
+          judge &&
+          (judge.must_have.length > 0 || judge.nice_to_have.length > 0) ? (
+            <div className="grid gap-4 lg:grid-cols-2">
+              {judge.must_have.length > 0 && (
+                <Card size="sm">
+                  <CardHeader className="border-b border-border">
+                    <CardTitle className="text-sm">
+                      Requisitos excluyentes
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <ul className="space-y-2.5">
                       {judge.must_have.map((item) => {
                         const tag = statusTag(item.status);
                         return (
                           <li
                             key={item.requirement}
-                            className="border-l-2 border-line pl-2.5"
+                            className="border-l-2 border-border pl-3"
                           >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-mono text-[0.66rem] leading-5 text-ink">
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="text-xs font-medium text-foreground">
                                 {item.requirement}
                               </span>
-                              <span
+                              <Badge
+                                variant="outline"
                                 className={cn(
-                                  "shrink-0 border px-1.5 py-0.5 font-mono text-[0.58rem] uppercase",
+                                  "shrink-0 rounded-md px-1.5 py-0 text-[10px] font-medium",
                                   tag.className,
                                 )}
                               >
                                 {tag.label}
-                              </span>
+                              </Badge>
                             </div>
                             {item.evidence && (
-                              <p className="mt-0.5 font-mono text-[0.62rem] leading-5 text-ink-3">
+                              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                                 {item.evidence}
                               </p>
                             )}
@@ -178,35 +368,42 @@ export function ResultNotes({ result }: { result: CvResult }) {
                         );
                       })}
                     </ul>
-                  </div>
-                )}
+                  </CardContent>
+                </Card>
+              )}
 
-                {judge.nice_to_have.length > 0 && (
-                  <div>
-                    <p className="label">Requisitos deseables</p>
-                    <ul className="mt-2 space-y-2">
+              {judge.nice_to_have.length > 0 && (
+                <Card size="sm">
+                  <CardHeader className="border-b border-border">
+                    <CardTitle className="text-sm">
+                      Requisitos deseables
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <ul className="space-y-2.5">
                       {judge.nice_to_have.map((item) => {
                         const tag = statusTag(item.status);
                         return (
                           <li
                             key={item.requirement}
-                            className="border-l-2 border-line pl-2.5"
+                            className="border-l-2 border-border pl-3"
                           >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-mono text-[0.66rem] leading-5 text-ink">
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="text-xs font-medium text-foreground">
                                 {item.requirement}
                               </span>
-                              <span
+                              <Badge
+                                variant="outline"
                                 className={cn(
-                                  "shrink-0 border px-1.5 py-0.5 font-mono text-[0.58rem] uppercase",
+                                  "shrink-0 rounded-md px-1.5 py-0 text-[10px] font-medium",
                                   tag.className,
                                 )}
                               >
                                 {tag.label}
-                              </span>
+                              </Badge>
                             </div>
                             {item.evidence && (
-                              <p className="mt-0.5 font-mono text-[0.62rem] leading-5 text-ink-3">
+                              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                                 {item.evidence}
                               </p>
                             )}
@@ -214,170 +411,76 @@ export function ResultNotes({ result }: { result: CvResult }) {
                         );
                       })}
                     </ul>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {judge.recommendations.length > 0 && (
-              <div className="mt-3 border-t border-line pt-3">
-                <p className="label">Recomendaciones del juez</p>
-                <ul className="mt-1.5 space-y-1">
-                  {judge.recommendations.map((rec) => (
-                    <li
-                      key={rec}
-                      className="border-l-2 border-proof pl-2.5 font-mono text-[0.65rem] leading-5 text-ink-2"
-                    >
-                      {rec}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </>
-        ) : (
-          <>
-            <p className="mt-1.5 font-mono text-[0.6rem] leading-5 text-ink-3">
-              Descuenta faltantes, hechos, experiencia, herramientas e idiomas.
-            </p>
-            {judge?.error && (
-              <p className="mt-1 font-mono text-[0.62rem] leading-5 text-proof-deep">
-                Juez ATS no disponible: {judge.error}
-              </p>
-            )}
-          </>
-        )}
-
-        {result.score_components && result.score_components.length > 0 && (
-          <details className="mt-2">
-            <summary className="cursor-pointer font-mono text-[0.62rem] text-ink-3">
-              Ver desglose del chequeo técnico ATS
-            </summary>
-            <ul className="mt-2 space-y-1">
-              {result.score_components.map((component) => (
-                <li
-                  key={component.name}
-                  className="flex items-baseline justify-between gap-2 font-mono text-[0.62rem] leading-5"
-                >
-                  <span className="text-ink-2">{component.name}</span>
-                  <span className="shrink-0 text-ink tabular-nums">
-                    {component.points}/{component.weight}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
-      </div>
-
-      {failed.length > 0 && (
-        <div className="mt-3 space-y-1.5 border border-proof/40 bg-proof-soft/35 p-2.5">
-          {failed.map((check) => (
-            <p
-              key={check.name}
-              className="font-mono text-[0.66rem] leading-5 text-ink-2"
-            >
-              <span className="text-proof-deep">{check.name}:</span>{" "}
-              {check.detail || "no pasó la verificación"}
-            </p>
-          ))}
-        </div>
-      )}
-
-      <div className="mt-4">
-        <p className="label">Keywords cubiertas</p>
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {result.keywords.length === 0 ? (
-            <span className="font-mono text-[0.68rem] text-ink-3">
-              Sin keywords verificadas.
-            </span>
-          ) : (
-            result.keywords.map((keyword) => (
-              <span
-                key={keyword}
-                className="border border-line bg-paper-2 px-1.5 py-0.5 font-mono text-[0.65rem] text-ink-2"
-              >
-                {keyword}
-              </span>
-            ))
-          )}
-        </div>
-      </div>
-
-      {result.missing_keywords.length > 0 && (
-        <div className="mt-3">
-          <p className="label">Keywords no verificadas</p>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {result.missing_keywords.map((keyword) => (
-              <span
-                key={keyword}
-                className="border border-proof/50 px-1.5 py-0.5 font-mono text-[0.65rem] text-proof-deep"
-              >
-                {keyword}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-
-      <Separator className="my-4 bg-line" />
-
-      {result.company && (
-        <div className="mb-5">
-          <div className="flex items-baseline justify-between gap-2">
-            <p className="label">Investigación de empresa</p>
-            <span className="font-mono text-[0.62rem] text-ink-3">
-              {result.company.researched ? "investigada" : "no disponible"}
-            </span>
-          </div>
-          <div className="mt-2 border border-line bg-paper-2 px-3 py-2.5">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <span className="font-mono text-[0.72rem] text-ink">
-                {result.company.name}
-              </span>
-              {result.company.source && (
-                <span className="max-w-full truncate font-mono text-[0.6rem] text-ink-3">
-                  {result.company.source}
-                </span>
+                  </CardContent>
+                </Card>
               )}
             </div>
-            {result.company.facts.length > 0 && (
-              <ul className="mt-2 space-y-1 border-l-2 border-line pl-2.5">
-                {result.company.facts.map((fact) => (
-                  <li
-                    key={fact}
-                    className="font-mono text-[0.66rem] leading-5 text-ink-2"
-                  >
-                    {fact}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {result.company.summary_angle && (
-              <p className="mt-2 font-mono text-[0.66rem] leading-5 text-ink-2">
-                <span className="text-ink-3">Ángulo del resumen: </span>
-                {result.company.summary_angle}
-              </p>
-            )}
-            {!result.company.researched && result.company.error && (
-              <p className="mt-2 font-mono text-[0.62rem] leading-5 text-proof-deep">
-                {result.company.error}
-              </p>
-            )}
-            {result.feedback?.company?.reason && (
-              <p className="mt-2 font-mono text-[0.62rem] leading-5 text-ink-3">
-                {result.feedback.company.reason}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
+          ) : (
+            <Card size="sm">
+              <CardContent className="text-xs text-muted-foreground">
+                Activá el Juez ATS independiente en Opciones avanzadas para ver el
+                análisis detallado de requisitos excluyentes y deseables.
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
 
-      <FeedbackNotes
-        feedback={result.feedback}
-        gaps={result.gaps}
-        schema={result.schema}
-      />
+        <TabsContent value="feedback" className="mt-3 space-y-4">
+          <Card size="sm">
+            <CardHeader className="border-b border-border">
+              <CardTitle className="text-sm">Keywords verificadas</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {result.keywords.length === 0 ? (
+                  <span className="text-xs text-muted-foreground">
+                    Sin keywords verificadas.
+                  </span>
+                ) : (
+                  result.keywords.map((keyword) => (
+                    <Badge
+                      key={keyword}
+                      variant="secondary"
+                      className="rounded-md px-2 py-0.5 font-mono text-[11px] font-normal"
+                    >
+                      {keyword}
+                    </Badge>
+                  ))
+                )}
+              </div>
+
+              {result.missing_keywords.length > 0 && (
+                <div className="border-t border-border pt-3">
+                  <p className="mb-1.5 text-xs font-medium text-muted-foreground">
+                    Keywords no verificadas
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {result.missing_keywords.map((keyword) => (
+                      <Badge
+                        key={keyword}
+                        variant="outline"
+                        className="rounded-md border-destructive/25 bg-destructive-soft px-2 py-0.5 font-mono text-[11px] font-normal text-destructive"
+                      >
+                        {keyword}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card size="sm">
+            <CardContent>
+              <FeedbackNotes
+                feedback={result.feedback}
+                gaps={result.gaps}
+                schema={result.schema}
+              />
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
     </section>
   );
 }
