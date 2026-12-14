@@ -13,3 +13,6 @@ data/profiles/*.json
 !data/*.example.json
 !data/profiles/*.example.json
 !data/profiles/.gitkeep
+.cache/
+data/*.db
+data/*.sqlite*

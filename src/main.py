@@ -36,7 +36,7 @@ DEFAULT_TEMPLATE = PROJECT_ROOT / "templates" / "cv.typ"
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="cv-agent",
+        prog="buildfy",
         description="Genera un CV optimizado para ATS a partir de un perfil y un puesto.",
     )
     parser.add_argument(

@@ -28,7 +28,7 @@ FETCH_TIMEOUT = 10
 MAX_FACTS = 8
 MAX_FACT_CHARS = 240
 MAX_ANGLE_CHARS = 400
-USER_AGENT = "cv-agent/0.1 (local desktop)"
+USER_AGENT = "buildfy/0.1 (local desktop)"
 
 SKIP_TAGS = {
     "script",

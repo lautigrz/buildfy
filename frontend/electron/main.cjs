@@ -217,7 +217,7 @@ function createWindow() {
     minHeight: 600,
     backgroundColor: "#f3efe5",
     show: false,
-    title: "CV / Atelier",
+    title: "buildfy",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
