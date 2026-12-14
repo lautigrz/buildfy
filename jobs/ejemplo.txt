@@ -1,0 +1,28 @@
+Backend Engineer - Acme Fintech
+
+About the role
+We are looking for a Backend Engineer to help us build the next generation of our payments platform. You will design and operate Python services that move money reliably, work closely with product and data teams, and own your services from design to production.
+
+What you will do
+- Design and build REST APIs and microservices in Python.
+- Work with FastAPI or Django to deliver new payment features.
+- Model data in PostgreSQL and improve query performance.
+- Deploy and operate services on AWS (ECS, Lambda, S3, CloudWatch).
+- Build container images with Docker and run workloads on Kubernetes.
+- Maintain CI/CD pipelines with GitHub Actions.
+- Provision infrastructure with Terraform.
+- Use Redis for caching and Kafka for event-driven processing.
+- Participate in Agile/Scrum ceremonies and code reviews.
+
+What we are looking for
+- 5+ years of professional backend development experience with Python.
+- Strong experience with FastAPI or Django.
+- Solid knowledge of PostgreSQL and Redis.
+- Hands-on experience with AWS, Docker, Kubernetes and Terraform.
+- Experience with CI/CD and GitHub Actions.
+- Familiarity with event-driven architectures and Kafka.
+- English level C1 or higher.
+- Nice to have: GraphQL and Go.
+
+What we offer
+- Remote-friendly team, learning budget and flexible hours.

@@ -1,0 +1,449 @@
+"""Servidor HTTP local para usar cv-agent desde el navegador."""
+
+from __future__ import annotations
+
+import argparse
+import atexit
+import base64
+import json
+import mimetypes
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlparse
+
+from src.cv_schemas import SCHEMA_IDS, SECTION_KEYS, schemas_as_dicts
+from src.env import load_dotenv_if_present
+from src.profiles import ProfileStoreError, import_profile, list_profiles
+from src.providers import provider_catalog
+from src.samples import load_sample_text, samples_as_dicts
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
+SAMPLE_JOB = PROJECT_ROOT / "jobs" / "ejemplo.txt"
+PROGRESS_PREFIX = "@@PROGRESS "
+
+_PENDING_PDF_PATH: Path | None = None
+_SAVED_PDF_PATH: Path | None = None
+
+
+def resolve_output_dir(root: Path | None = None) -> Path:
+    """Resuelve el directorio de salida desde CV_OUTPUT_DIR o <root>/output."""
+    base = Path(root) if root is not None else PROJECT_ROOT
+    load_dotenv_if_present(base / ".env")
+    raw = os.environ.get("CV_OUTPUT_DIR", "").strip()
+    if not raw:
+        return (base / "output").resolve()
+    candidate = Path(raw).expanduser()
+    if not candidate.is_absolute():
+        candidate = base / candidate
+    return candidate.resolve()
+
+
+def sanitize_pdf_filename(raw_name: str | None) -> str:
+    """Normaliza el nombre de archivo PDF evitando rutas y caracteres inválidos."""
+    name = (raw_name or "").strip()
+    name = Path(name).name if name else ""
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "-", name).strip(" .")
+    if not name:
+        raise ValueError("Ingresá un nombre válido para el archivo PDF.")
+    if not name.lower().endswith(".pdf"):
+        name = f"{name}.pdf"
+    return name
+
+
+def _cleanup_pending_pdf() -> None:
+    global _PENDING_PDF_PATH
+    if _PENDING_PDF_PATH is not None:
+        try:
+            _PENDING_PDF_PATH.unlink(missing_ok=True)
+        except OSError:
+            pass
+        _PENDING_PDF_PATH = None
+
+
+atexit.register(_cleanup_pending_pdf)
+
+
+def _send_json(handler: BaseHTTPRequestHandler, status: int, payload: Any) -> None:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def _read_json_body(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
+    length = int(handler.headers.get("Content-Length", "0") or "0")
+    raw = handler.rfile.read(length) if length > 0 else b"{}"
+    data = json.loads(raw.decode("utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("El cuerpo JSON debe ser un objeto.")
+    return data
+
+
+def _send_sse(handler: BaseHTTPRequestHandler, event: str, data: Any) -> None:
+    payload = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+    handler.wfile.write(payload.encode("utf-8"))
+    handler.wfile.flush()
+
+
+class CvAgentHandler(BaseHTTPRequestHandler):
+    """Manejador HTTP para la API y archivos estáticos del frontend."""
+
+    server_version = "CvAgentHTTP/0.1"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        # Mantener la consola limpia salvo errores explícitos.
+        return
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path == "/api/config":
+            load_dotenv_if_present(PROJECT_ROOT / ".env")
+            _send_json(self, HTTPStatus.OK, {"ok": True, **provider_catalog()})
+            return
+
+        if path == "/api/profiles":
+            try:
+                profiles = [entry.to_dict() for entry in list_profiles()]
+                _send_json(self, HTTPStatus.OK, {"ok": True, "profiles": profiles})
+            except ProfileStoreError as exc:
+                _send_json(self, HTTPStatus.OK, {"ok": False, "profiles": [], "error": str(exc)})
+            return
+
+        if path == "/api/schemas":
+            _send_json(self, HTTPStatus.OK, {"ok": True, "schemas": schemas_as_dicts()})
+            return
+
+        if path == "/api/samples":
+            _send_json(self, HTTPStatus.OK, {"ok": True, "samples": samples_as_dicts()})
+            return
+
+        if path == "/api/sample":
+            query = parse_qs(parsed.query)
+            sample_id = (query.get("id") or [None])[0]
+            text = load_sample_text(sample_id)
+            if text:
+                _send_json(self, HTTPStatus.OK, {"ok": True, "text": text})
+            else:
+                _send_json(
+                    self,
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "text": "", "error": "No se encontró el ejemplo solicitado."},
+                )
+            return
+
+        if path == "/api/pdf/latest":
+            pdf_path = (
+                _SAVED_PDF_PATH
+                if (_SAVED_PDF_PATH and _SAVED_PDF_PATH.is_file())
+                else _PENDING_PDF_PATH
+            )
+            if not pdf_path or not pdf_path.is_file():
+                _send_json(self, HTTPStatus.NOT_FOUND, {"ok": False, "error": "Todavía no hay un PDF generado."})
+                return
+            data = pdf_path.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Disposition", f'inline; filename="{pdf_path.name}"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        self._serve_static(path)
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path == "/api/profiles/import":
+            self._handle_import_profile()
+            return
+
+        if path == "/api/generate":
+            self._handle_generate()
+            return
+
+        if path == "/api/pdf/save":
+            self._handle_save_pdf()
+            return
+
+        if path == "/api/pdf/discard":
+            _cleanup_pending_pdf()
+            _send_json(self, HTTPStatus.OK, {"ok": True})
+            return
+
+        _send_json(self, HTTPStatus.NOT_FOUND, {"ok": False, "error": "Ruta no encontrada."})
+
+    def _handle_save_pdf(self) -> None:
+        global _SAVED_PDF_PATH
+        source = _PENDING_PDF_PATH or _SAVED_PDF_PATH
+        if not source or not source.is_file():
+            _send_json(
+                self,
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": "Todavía no hay un PDF generado."},
+            )
+            return
+        try:
+            body = _read_json_body(self)
+            safe_name = sanitize_pdf_filename(str(body.get("fileName") or ""))
+        except (ValueError, json.JSONDecodeError) as exc:
+            _send_json(self, HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        overwrite = bool(body.get("overwrite", False))
+        target_dir = resolve_output_dir()
+        target_path = target_dir / safe_name
+        if target_path.exists() and not overwrite:
+            _send_json(
+                self,
+                HTTPStatus.OK,
+                {
+                    "ok": False,
+                    "exists": True,
+                    "fileName": safe_name,
+                    "path": str(target_path),
+                },
+            )
+            return
+
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target_path)
+            _SAVED_PDF_PATH = target_path
+            _cleanup_pending_pdf()
+        except OSError as exc:
+            _send_json(
+                self,
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                {"ok": False, "error": f"No se pudo guardar el PDF: {exc}"},
+            )
+            return
+
+        _send_json(
+            self,
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "fileName": safe_name,
+                "path": str(target_path),
+            },
+        )
+
+    def _handle_import_profile(self) -> None:
+        try:
+            body = _read_json_body(self)
+            filename = str(body.get("filename") or "perfil.json")
+            content = body.get("content")
+            if not isinstance(content, str) or not content.strip():
+                _send_json(self, HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Contenido de perfil vacío."})
+                return
+
+            with tempfile.TemporaryDirectory(prefix="cv-profile-") as tmp_dir:
+                tmp_file = Path(tmp_dir) / Path(filename).name
+                tmp_file.write_text(content, encoding="utf-8")
+                summary = import_profile(tmp_file)
+            _send_json(self, HTTPStatus.OK, {"ok": True, "profile": summary.to_dict()})
+        except (ValueError, json.JSONDecodeError, ProfileStoreError) as exc:
+            _send_json(self, HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+
+    def _handle_generate(self) -> None:
+        global _PENDING_PDF_PATH, _SAVED_PDF_PATH
+        try:
+            body = _read_json_body(self)
+        except (ValueError, json.JSONDecodeError) as exc:
+            _send_json(self, HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        job_text = str(body.get("jobText") or "").strip()
+        if not job_text:
+            _send_json(self, HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Pegá una descripción de puesto antes de generar."})
+            return
+
+        _cleanup_pending_pdf()
+        _SAVED_PDF_PATH = None
+
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+        load_dotenv_if_present(PROJECT_ROOT / ".env")
+
+        with tempfile.TemporaryDirectory(prefix="cv-web-") as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            job_file = tmp_path / "job.txt"
+            result_file = tmp_path / "result.json"
+            staged_fd, staged_name = tempfile.mkstemp(prefix="cv-preview-", suffix=".pdf")
+            os.close(staged_fd)
+            staged_pdf = Path(staged_name)
+            staged_pdf.unlink(missing_ok=True)
+            job_file.write_text(job_text, encoding="utf-8")
+
+            cmd = [
+                sys.executable,
+                "-m",
+                "src.main",
+                "--job",
+                str(job_file),
+                "--out",
+                str(staged_pdf),
+                "--result-json",
+                str(result_file),
+                "--progress",
+            ]
+            if body.get("provider"):
+                cmd.extend(["--provider", str(body["provider"])])
+            if body.get("model"):
+                cmd.extend(["--model", str(body["model"])])
+            if body.get("profile"):
+                cmd.extend(["--profile", str(body["profile"])])
+            if body.get("company"):
+                cmd.extend(["--company", str(body["company"])])
+            if body.get("companyUrl"):
+                cmd.extend(["--company-url", str(body["companyUrl"])])
+            if body.get("lang") in ("es", "en"):
+                cmd.extend(["--lang", str(body["lang"])])
+            if body.get("schema") in SCHEMA_IDS:
+                cmd.extend(["--schema", str(body["schema"])])
+            raw_sections = body.get("sections")
+            if isinstance(raw_sections, list):
+                valid_sections = [
+                    str(item).strip().lower()
+                    for item in raw_sections
+                    if str(item).strip().lower() in SECTION_KEYS
+                ]
+                if valid_sections:
+                    cmd.extend(["--sections", ",".join(valid_sections)])
+            if isinstance(body.get("includeTechLinks"), bool):
+                cmd.append(
+                    "--tech-links" if body["includeTechLinks"] else "--no-tech-links"
+                )
+            if isinstance(body.get("useJudge"), bool):
+                cmd.append("--judge" if body["useJudge"] else "--no-judge")
+
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(PROJECT_ROOT),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+
+            stderr_lines: list[str] = []
+            try:
+                assert proc.stderr is not None
+                for raw_line in proc.stderr:
+                    line = raw_line.rstrip("\r\n")
+                    if line.startswith(PROGRESS_PREFIX):
+                        try:
+                            event = json.loads(line[len(PROGRESS_PREFIX):])
+                            _send_sse(self, "progress", event)
+                        except json.JSONDecodeError:
+                            pass
+                    elif line.strip():
+                        stderr_lines.append(line)
+
+                code = proc.wait()
+            except BrokenPipeError:
+                proc.kill()
+                return
+
+            result_payload: dict[str, Any] | None = None
+            if result_file.is_file():
+                try:
+                    result_payload = json.loads(result_file.read_text(encoding="utf-8"))
+                except json.JSONDecodeError:
+                    result_payload = None
+
+            if code in (0, 1) and staged_pdf.is_file():
+                _PENDING_PDF_PATH = staged_pdf
+                pdf_b64 = base64.b64encode(staged_pdf.read_bytes()).decode("ascii")
+                _send_sse(
+                    self,
+                    "result",
+                    {
+                        "ok": True,
+                        "code": code,
+                        "pdfBase64": pdf_b64,
+                        "fileName": "cv.pdf",
+                        "result": result_payload,
+                    },
+                )
+                return
+
+            staged_pdf.unlink(missing_ok=True)
+            error_msg = "\n".join(stderr_lines).strip() or f"Error al generar el CV (código {code})."
+            _send_sse(
+                self,
+                "result",
+                {
+                    "ok": False,
+                    "code": code,
+                    "result": result_payload,
+                    "error": error_msg,
+                },
+            )
+
+    def _serve_static(self, req_path: str) -> None:
+        if not FRONTEND_DIST.is_dir():
+            _send_json(
+                self,
+                HTTPStatus.NOT_FOUND,
+                {
+                    "ok": False,
+                    "error": "No se encontró frontend/dist. Ejecutá `cd frontend; npm run build` o usá `npm run dev`.",
+                },
+            )
+            return
+
+        rel = unquote(req_path.lstrip("/")) or "index.html"
+        target = (FRONTEND_DIST / rel).resolve()
+        if not str(target).startswith(str(FRONTEND_DIST.resolve())) or not target.is_file():
+            target = FRONTEND_DIST / "index.html"
+
+        content_type, _ = mimetypes.guess_type(str(target))
+        data = target.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type or "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Servidor web local para cv-agent.")
+    parser.add_argument("--host", default="127.0.0.1", help="Host de escucha (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8000, help="Puerto HTTP (default: 8000)")
+    args = parser.parse_args()
+
+    load_dotenv_if_present(PROJECT_ROOT / ".env")
+    server = ThreadingHTTPServer((args.host, args.port), CvAgentHandler)
+    print(f"cv-agent web disponible en http://{args.host}:{args.port}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        _cleanup_pending_pdf()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,19 @@
+Desarrollador Full Stack Semi-Senior (TypeScript / React / AWS)
+
+Buscamos un Desarrollador Full Stack Semi-Senior para escalar nuestra plataforma SaaS en la nube.
+
+Responsabilidades:
+- Desarrollar servicios backend con TypeScript, Node.js (NestJS o Express) y PostgreSQL.
+- Construir interfaces en React con pruebas automatizadas.
+- Operar despliegues en AWS (ECS/EKS) y orquestación con Kubernetes y Terraform.
+- Trabajar con equipos distribuidos de Estados Unidos en ceremonias diarias en inglés.
+
+Requisitos excluyentes:
+- 3+ años de experiencia comprobable en desarrollo backend/full stack.
+- Sólido manejo de TypeScript, Node.js, React y PostgreSQL.
+- Experiencia productiva con Kubernetes y Terraform en AWS.
+- Nivel de inglés intermedio-alto (B2 o superior) para comunicación oral y escrita fluida.
+
+Requisitos deseables:
+- Conocimiento de Redis, Docker y CI/CD con GitHub Actions.
+- Experiencia con arquitectura orientada a eventos o Kafka.

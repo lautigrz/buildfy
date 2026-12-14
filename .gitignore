@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.env
+output/*
+!output/.gitkeep
+data/profile.json
+data/profiles/*.json
+!data/*.example.json
+!data/profiles/*.example.json
+!data/profiles/.gitkeep

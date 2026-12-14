@@ -1,0 +1,248 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/fraunces";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+@import "@fontsource/ibm-plex-mono/600.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: "IBM Plex Mono", ui-monospace, monospace;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --font-display: "Fraunces Variable", Fraunces, Georgia, serif;
+  --font-heading: "Fraunces Variable", Fraunces, Georgia, serif;
+
+  --color-paper: var(--paper);
+  --color-paper-2: var(--paper-2);
+  --color-paper-3: var(--paper-3);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-proof: var(--proof);
+  --color-proof-deep: var(--proof-deep);
+  --color-proof-soft: var(--proof-soft);
+
+  --color-sidebar-ring: var(--line-strong);
+  --color-sidebar-border: var(--line);
+  --color-sidebar-accent-foreground: var(--ink);
+  --color-sidebar-accent: var(--paper-3);
+  --color-sidebar-primary-foreground: var(--paper-2);
+  --color-sidebar-primary: var(--proof-deep);
+  --color-sidebar-foreground: var(--ink);
+  --color-sidebar: var(--paper-2);
+  --color-ring: var(--proof);
+  --color-input: var(--line-strong);
+  --color-border: var(--line);
+  --color-destructive: var(--proof-deep);
+  --color-destructive-foreground: var(--paper-2);
+  --color-accent-foreground: var(--ink);
+  --color-accent: var(--proof-soft);
+  --color-muted-foreground: var(--ink-2);
+  --color-muted: var(--paper-3);
+  --color-secondary-foreground: var(--ink);
+  --color-secondary: var(--paper-3);
+  --color-primary-foreground: var(--paper-2);
+  --color-primary: var(--proof-deep);
+  --color-popover-foreground: var(--ink);
+  --color-popover: var(--paper-2);
+  --color-card-foreground: var(--ink);
+  --color-card: var(--paper-2);
+  --color-foreground: var(--ink);
+  --color-background: var(--paper);
+
+  --radius-sm: 0rem;
+  --radius-md: 0rem;
+  --radius-lg: 0rem;
+  --radius-xl: 0rem;
+  --radius-2xl: 0rem;
+  --radius-3xl: 0rem;
+  --radius-4xl: 0rem;
+}
+
+:root {
+  --paper: #f3efe5;
+  --paper-2: #faf7ef;
+  --paper-3: #e8e1d3;
+  --ink: #171511;
+  --ink-2: #5f574c;
+  --ink-3: #756b5e;
+  --line: #d6cdbd;
+  --line-strong: #b9ae9b;
+  --proof: #bf3b2b;
+  --proof-deep: #8f2a1f;
+  --proof-soft: #f0d9d3;
+
+  --background: var(--paper);
+  --foreground: var(--ink);
+  --card: var(--paper-2);
+  --card-foreground: var(--ink);
+  --popover: var(--paper-2);
+  --popover-foreground: var(--ink);
+  --primary: var(--proof-deep);
+  --primary-foreground: var(--paper-2);
+  --secondary: var(--paper-3);
+  --secondary-foreground: var(--ink);
+  --muted: var(--paper-3);
+  --muted-foreground: var(--ink-2);
+  --accent: var(--proof-soft);
+  --accent-foreground: var(--ink);
+  --destructive: var(--proof-deep);
+  --destructive-foreground: var(--paper-2);
+  --border: var(--line);
+  --input: var(--line-strong);
+  --ring: var(--proof);
+  --radius: 0rem;
+
+  --dur-fast: 120ms;
+  --dur: 220ms;
+  --dur-slow: 420ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  color-scheme: light;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    @apply font-sans;
+    background: var(--paper);
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    margin: 0;
+    min-height: 100svh;
+    font-size: 0.9375rem;
+    line-height: 1.55;
+    text-rendering: optimizeLegibility;
+    font-optical-sizing: auto;
+  }
+
+  ::selection {
+    background: var(--proof-soft);
+    color: var(--ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--proof);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .label {
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    line-height: 1.2;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+
+  .display {
+    font-family: var(--font-display);
+    font-variation-settings: "SOFT" 40, "WONK" 1;
+    letter-spacing: -0.03em;
+  }
+
+  .proof-grid {
+    background-color: var(--paper-3);
+    background-image: radial-gradient(
+      circle,
+      rgb(23 21 17 / 0.16) 1px,
+      transparent 1px
+    );
+    background-size: 20px 20px;
+  }
+
+  .sheet-shadow {
+    box-shadow:
+      0 1px 0 rgb(23 21 17 / 0.08),
+      0 24px 60px -28px rgb(23 21 17 / 0.45);
+  }
+
+  .stamp {
+    border: 2px solid currentColor;
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.18em;
+    line-height: 1;
+    padding: 0.55rem 0.8rem;
+    text-transform: uppercase;
+    transform: rotate(-6deg);
+  }
+
+  .rule-label {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    color: var(--ink-3);
+  }
+
+  .rule-label::after {
+    content: "";
+    height: 1px;
+    flex: 1;
+    background: var(--line);
+  }
+
+  .scroll-slim {
+    scrollbar-color: var(--line-strong) transparent;
+    scrollbar-width: thin;
+  }
+
+  .scroll-slim::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .scroll-slim::-webkit-scrollbar-thumb {
+    background: var(--line-strong);
+    border: 3px solid transparent;
+    background-clip: padding-box;
+  }
+
+  .grain-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    pointer-events: none;
+    opacity: 0.035;
+    mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='4'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-rise {
+  animation: rise var(--dur-slow) var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

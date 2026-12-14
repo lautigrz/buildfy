@@ -1,0 +1,241 @@
+import type {
+  ConfigResponse,
+  CvAgentApi,
+  GenerateResponse,
+  ImportProfileResponse,
+  ProfilesResponse,
+  ProgressEvent,
+  SamplesResponse,
+  SavePdfOptions,
+  SavePdfResponse,
+  SchemasResponse,
+} from "@/types/cv-agent";
+
+const progressListeners = new Set<(event: ProgressEvent) => void>();
+let activeController: AbortController | null = null;
+let lastPdfBase64: string | null = null;
+let lastFileName = "cv.pdf";
+
+function emitProgress(event: ProgressEvent) {
+  for (const listener of progressListeners) {
+    listener(event);
+  }
+}
+
+function parseSseChunk(
+  chunk: string,
+  onEvent: (eventName: string, data: string) => void,
+) {
+  const blocks = chunk.split("\n\n");
+  const remainder = blocks.pop() ?? "";
+  for (const block of blocks) {
+    if (!block.trim()) continue;
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const line of block.split("\n")) {
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (dataLines.length > 0) {
+      onEvent(eventName, dataLines.join("\n"));
+    }
+  }
+  return remainder;
+}
+
+export const browserCvAgentApi: CvAgentApi = {
+  async getConfig(): Promise<ConfigResponse> {
+    const res = await fetch("/api/config");
+    return (await res.json()) as ConfigResponse;
+  },
+
+  async listProfiles(): Promise<ProfilesResponse> {
+    const res = await fetch("/api/profiles");
+    return (await res.json()) as ProfilesResponse;
+  },
+
+  async listSchemas(): Promise<SchemasResponse> {
+    const res = await fetch("/api/schemas");
+    return (await res.json()) as SchemasResponse;
+  },
+
+  async importProfile(): Promise<ImportProfileResponse> {
+    return new Promise((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".json,application/json";
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) {
+          resolve({ ok: false, canceled: true });
+          return;
+        }
+        try {
+          const content = await file.text();
+          const res = await fetch("/api/profiles/import", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ filename: file.name, content }),
+          });
+          resolve((await res.json()) as ImportProfileResponse);
+        } catch (error) {
+          resolve({
+            ok: false,
+            error:
+              error instanceof Error
+                ? error.message
+                : "No se pudo importar el perfil.",
+          });
+        }
+      };
+      input.oncancel = () => resolve({ ok: false, canceled: true });
+      input.click();
+    });
+  },
+
+  async generate(payload): Promise<GenerateResponse> {
+    activeController?.abort();
+    const controller = new AbortController();
+    activeController = controller;
+
+    try {
+      const res = await fetch("/api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+      if (!res.ok || !res.body) {
+        const errPayload = (await res.json().catch(() => null)) as
+          | { error?: string }
+          | null;
+        return {
+          ok: false,
+          error: errPayload?.error ?? `Error HTTP ${res.status}`,
+        };
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finalResult: GenerateResponse | undefined;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        buffer = parseSseChunk(buffer, (eventName, data) => {
+          const parsed = JSON.parse(data) as unknown;
+          if (eventName === "progress") {
+            emitProgress(parsed as ProgressEvent);
+          } else if (eventName === "result") {
+            finalResult = parsed as GenerateResponse;
+          }
+        });
+      }
+
+      const resolved = finalResult as GenerateResponse | undefined;
+      if (resolved?.ok && resolved.pdfBase64) {
+        lastPdfBase64 = resolved.pdfBase64;
+        lastFileName = resolved.fileName ?? "cv.pdf";
+      }
+
+      return (
+        resolved ?? {
+          ok: false,
+          error: "La respuesta del servidor finalizó sin resultado.",
+        }
+      );
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return { ok: false, canceled: true };
+      }
+      return {
+        ok: false,
+        error:
+          error instanceof Error ? error.message : "Error al generar el CV.",
+      };
+    } finally {
+      if (activeController === controller) {
+        activeController = null;
+      }
+    }
+  },
+
+  async cancel(): Promise<{ ok: boolean }> {
+    activeController?.abort();
+    activeController = null;
+    return { ok: true };
+  },
+
+  async listSamples(): Promise<SamplesResponse> {
+    const res = await fetch("/api/samples");
+    return (await res.json()) as SamplesResponse;
+  },
+
+  async loadSample(sampleId?: string): Promise<string> {
+    const url = sampleId
+      ? `/api/sample?id=${encodeURIComponent(sampleId)}`
+      : "/api/sample";
+    const res = await fetch(url);
+    const data = (await res.json()) as { text?: string };
+    return data.text ?? "";
+  },
+
+  async savePdf(options: SavePdfOptions): Promise<SavePdfResponse> {
+    if (!lastPdfBase64) {
+      return { ok: false, error: "Todavía no hay un PDF generado." };
+    }
+    try {
+      const res = await fetch("/api/pdf/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fileName: options.fileName || lastFileName,
+          overwrite: Boolean(options.overwrite),
+        }),
+      });
+      return (await res.json()) as SavePdfResponse;
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error ? error.message : "No se pudo guardar el PDF.",
+      };
+    }
+  },
+
+  async discardPdf() {
+    try {
+      await fetch("/api/pdf/discard", { method: "POST" });
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  },
+
+  async openPdf() {
+    window.open("/api/pdf/latest", "_blank", "noopener,noreferrer");
+    return { ok: true };
+  },
+
+  async revealPdf() {
+    window.open("/api/pdf/latest", "_blank", "noopener,noreferrer");
+    return { ok: true };
+  },
+
+  onProgress(callback: (event: ProgressEvent) => void) {
+    progressListeners.add(callback);
+    return () => {
+      progressListeners.delete(callback);
+    };
+  },
+};
+
+export function getCvAgentApi(): CvAgentApi {
+  return window.cvAgent ?? browserCvAgentApi;
+}

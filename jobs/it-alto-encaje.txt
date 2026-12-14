@@ -1,0 +1,21 @@
+Desarrollador Full Stack Junior (Backend Node.js / Java + React)
+
+Buscamos un Desarrollador Full Stack Junior para sumarse a nuestro equipo de producto y participar en el desarrollo de aplicaciones web de punta a punta.
+
+Responsabilidades:
+- Diseñar y mantener APIs REST con TypeScript sobre Node.js (Express o NestJS) y/o Java con Spring Boot.
+- Modelar bases de datos relacionales en PostgreSQL y trabajar con ORM como Prisma o JPA/Hibernate.
+- Desarrollar interfaces modernas en React o Angular conectadas al backend.
+- Implementar autenticación JWT y control de acceso basado en roles.
+- Colaborar en pipelines de CI/CD con GitHub Actions y contenedores Docker.
+
+Requisitos excluyentes:
+- Formación en Tecnicatura en Desarrollo Web, Sistemas o carrera afín.
+- Experiencia práctica o proyectos reales con TypeScript, Node.js o Java/Spring Boot.
+- Conocimientos sólidos de SQL y PostgreSQL.
+- Manejo de Git y buenas prácticas como Clean Architecture o SOLID.
+
+Requisitos deseables:
+- Experiencia con Redis, colas de mensajes (BullMQ o Kafka) o MongoDB.
+- Experiencia desplegando aplicaciones en Railway, Vercel o Docker.
+- Nociones de testing automatizado (Vitest, JUnit o Playwright).

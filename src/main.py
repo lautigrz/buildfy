@@ -1,0 +1,446 @@
+"""CLI: adapta el perfil a un puesto, renderiza el PDF y verifica el ATS."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from src.ats import AtsError, AtsReport, extract_text, verify_ats
+from src.company import research_company
+from src.cv_schemas import (
+    DEFAULT_SCHEMA_ID,
+    SCHEMA_IDS,
+    ResolvedSchema,
+    parse_sections_arg,
+    resolve_schema,
+)
+from src.env import load_dotenv_if_present
+from src.feedback import build_feedback
+from src.judge import AtsJudgment, judge_cv
+from src.profiles import ProfileStoreError, resolve_profile
+from src.providers import PROVIDER_NAMES
+from src.render import RenderError, render_cv_single_page
+from src.schema import CompanyBrief, Profile, TailoredCV
+from src.tailor import TailorError, filter_keywords_to_cv, tailor_cv
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_TEMPLATE = PROJECT_ROOT / "templates" / "cv.typ"
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="cv-agent",
+        description="Genera un CV optimizado para ATS a partir de un perfil y un puesto.",
+    )
+    parser.add_argument(
+        "--job",
+        required=True,
+        type=Path,
+        help="Archivo .txt con la descripción del puesto.",
+    )
+    parser.add_argument(
+        "--out",
+        required=True,
+        type=Path,
+        help="Ruta del PDF de salida.",
+    )
+    parser.add_argument(
+        "--profile",
+        default=None,
+        help=(
+            "Perfil JSON de origen: ruta o id (default: data/profile.json; si "
+            "no existe, el primer perfil de data/profiles)."
+        ),
+    )
+    parser.add_argument(
+        "--template",
+        type=Path,
+        default=DEFAULT_TEMPLATE,
+        help=f"Plantilla Typst (default: {DEFAULT_TEMPLATE}).",
+    )
+    parser.add_argument(
+        "--lang",
+        choices=("es", "en"),
+        default=None,
+        help="Fuerza el idioma del CV en lugar de detectarlo.",
+    )
+    parser.add_argument(
+        "--schema",
+        choices=SCHEMA_IDS,
+        default=DEFAULT_SCHEMA_ID,
+        help=(
+            f"Esquema de CV a utilizar: {', '.join(SCHEMA_IDS)} "
+            f"(default: {DEFAULT_SCHEMA_ID})."
+        ),
+    )
+    parser.add_argument(
+        "--sections",
+        default=None,
+        help=(
+            "Lista separada por comas de secciones a incluir "
+            "(ej: summary,experience,skills,education). Sobrescribe el preset."
+        ),
+    )
+    parser.add_argument(
+        "--tech-links",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Muestra u oculta links técnicos (GitHub/Portfolio) en el encabezado. "
+            "Por defecto usa el valor del esquema."
+        ),
+    )
+    parser.add_argument(
+        "--company",
+        default=None,
+        help="Nombre de la empresa para personalizar el resumen.",
+    )
+    parser.add_argument(
+        "--company-url",
+        default=None,
+        help="URL del sitio de la empresa para investigarla antes de generar.",
+    )
+    parser.add_argument(
+        "--keep-json",
+        action="store_true",
+        help="Guarda el JSON intermedio junto al PDF.",
+    )
+    parser.add_argument(
+        "--provider",
+        choices=PROVIDER_NAMES,
+        default=None,
+        help=(
+            "Proveedor del LLM: anthropic, gemini, openai, deepseek o "
+            "openrouter. "
+            "Default: variable CV_PROVIDER o autodetección."
+        ),
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help=(
+            "Modelo del LLM. Default: variable CV_MODEL o el modelo por defecto "
+            "del proveedor."
+        ),
+    )
+    parser.add_argument(
+        "--progress",
+        action="store_true",
+        help="Emite eventos de progreso en stderr para integraciones.",
+    )
+    parser.add_argument(
+        "--result-json",
+        type=Path,
+        default=None,
+        help="Escribe un JSON con el resultado, keywords, gaps y checks ATS.",
+    )
+    parser.add_argument(
+        "--judge",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Evalúa el PDF final con un juez ATS independiente (LLM). "
+            "Usá --no-judge para omitirlo."
+        ),
+    )
+    parser.add_argument(
+        "--judge-provider",
+        choices=PROVIDER_NAMES,
+        default=None,
+        help="Proveedor del LLM para el juez ATS (default: mismo que --provider o CV_JUDGE_PROVIDER).",
+    )
+    parser.add_argument(
+        "--judge-model",
+        default=None,
+        help="Modelo del LLM para el juez ATS (default: mismo que --model o CV_JUDGE_MODEL).",
+    )
+    return parser
+
+
+def _load_profile(path: Path) -> Profile:
+    if not path.is_file():
+        raise FileNotFoundError(f"No existe el perfil: {path}")
+    content = path.read_text(encoding="utf-8")
+    try:
+        return Profile.model_validate_json(content)
+    except ValidationError as exc:
+        raise ValueError(f"El perfil no cumple el schema:\n{exc}") from exc
+
+
+def _load_job(path: Path) -> str:
+    if not path.is_file():
+        raise FileNotFoundError(f"No existe la descripción del puesto: {path}")
+    content = path.read_text(encoding="utf-8")
+    if not content.strip():
+        raise ValueError(f"La descripción del puesto está vacía: {path}")
+    return content
+
+
+def build_payload(
+    profile: Profile,
+    cv: TailoredCV,
+    schema: ResolvedSchema | None = None,
+) -> dict[str, Any]:
+    """Datos que consume la plantilla: contacto del perfil + CV adaptado."""
+    payload: dict[str, Any] = {
+        "personal": profile.personal.model_dump(),
+        **cv.model_dump(),
+    }
+    if schema is not None:
+        payload["schema"] = schema.to_template_dict(cv.lang)
+    return payload
+
+
+def _save_json(data: dict[str, Any], out_path: Path) -> Path:
+    json_path = out_path.with_suffix(".json")
+    json_path.parent.mkdir(parents=True, exist_ok=True)
+    json_path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return json_path
+
+
+def _emit_progress(enabled: bool, stage: str, message: str) -> None:
+    if not enabled:
+        return
+    payload = json.dumps(
+        {"stage": stage, "message": message},
+        ensure_ascii=False,
+    )
+    print(f"@@PROGRESS {payload}", file=sys.stderr, flush=True)
+
+
+def _write_result(
+    path: Path,
+    out_path: Path,
+    json_path: Path | None,
+    profile: Profile,
+    cv: TailoredCV,
+    report: AtsReport,
+    feedback: dict[str, Any],
+    company: CompanyBrief | None,
+    schema: ResolvedSchema | None = None,
+    judgment: AtsJudgment | None = None,
+) -> None:
+    primary_score = (
+        judgment.score
+        if judgment is not None and judgment.evaluated and judgment.score is not None
+        else report.score
+    )
+    result = {
+        "pdf_path": str(out_path.resolve()),
+        "json_path": str(json_path.resolve()) if json_path is not None else None,
+        "candidate_name": profile.personal.name,
+        "lang": cv.lang,
+        "schema": schema.to_result_dict() if schema is not None else None,
+        "company": company.model_dump() if company is not None else None,
+        "keywords": report.matched_keywords,
+        "missing_keywords": report.missing_keywords,
+        "gaps": cv.gaps,
+        "feedback": feedback,
+        "ats_passed": report.passed,
+        "ats_score": primary_score,
+        "technical_score": report.score,
+        "judge": judgment.model_dump() if judgment is not None else None,
+        "score_components": [
+            {
+                "name": component.name,
+                "weight": component.weight,
+                "ratio": round(component.ratio, 4),
+                "points": round(component.points, 1),
+                "detail": component.detail,
+            }
+            for component in report.components
+        ],
+        "checks": [
+            {"name": check.name, "passed": check.passed, "detail": check.detail}
+            for check in report.checks
+        ],
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(result, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def _print_result(
+    out_path: Path,
+    cv: TailoredCV,
+    report: AtsReport,
+    json_path: Path | None,
+    judgment: AtsJudgment | None = None,
+) -> None:
+    print(f"PDF generado: {out_path.resolve()}")
+    if json_path is not None:
+        print(f"JSON intermedio: {json_path.resolve()}")
+
+    keywords = ", ".join(report.matched_keywords) if report.matched_keywords else "-"
+    print(f"Keywords cubiertas ({len(report.matched_keywords)}): {keywords}")
+
+    if cv.gaps:
+        print(f"Gaps detectados ({len(cv.gaps)}):")
+        for gap in cv.gaps:
+            print(f"  - {gap}")
+    else:
+        print("Gaps detectados: ninguno")
+
+    print()
+    print(report.summary())
+    if judgment is not None:
+        print()
+        if judgment.evaluated and judgment.score is not None:
+            print(
+                f"Juez ATS independiente: {judgment.score}/100 "
+                f"(probabilidad: {judgment.verdict})"
+            )
+            if judgment.summary:
+                print(f"  Veredicto: {judgment.summary}")
+            if judgment.recommendations:
+                print("  Recomendaciones:")
+                for rec in judgment.recommendations:
+                    print(f"    - {rec}")
+        elif judgment.error:
+            print(f"Juez ATS independiente: no disponible ({judgment.error})")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        load_dotenv_if_present(PROJECT_ROOT / ".env")
+    args = _build_parser().parse_args(argv)
+
+    try:
+        _emit_progress(args.progress, "loading", "Leyendo perfil y descripción")
+        schema = resolve_schema(
+            args.schema,
+            parse_sections_arg(args.sections),
+            include_tech_links=args.tech_links,
+        )
+        profile = _load_profile(resolve_profile(args.profile))
+        job_description = _load_job(args.job)
+        company: CompanyBrief | None = None
+        if args.company or args.company_url:
+            _emit_progress(
+                args.progress,
+                "company",
+                "Investigando la empresa para personalizar el resumen",
+            )
+            company = research_company(
+                args.company or "",
+                args.company_url,
+                provider=args.provider,
+                model=args.model,
+            )
+        _emit_progress(
+            args.progress,
+            "llm",
+            "Generando el CV con el modelo configurado",
+        )
+        tailor_kwargs: dict[str, Any] = {
+            "provider": args.provider,
+            "model": args.model,
+            "lang": args.lang,
+        }
+        if company is not None:
+            tailor_kwargs["company"] = company
+        if (
+            args.schema != DEFAULT_SCHEMA_ID
+            or args.sections is not None
+            or args.tech_links is not None
+        ):
+            tailor_kwargs["schema"] = schema
+        cv = tailor_cv(job_description, profile, **tailor_kwargs)
+        payload = build_payload(profile, cv, schema=schema)
+        _emit_progress(
+            args.progress,
+            "rendering",
+            "Componiendo el PDF en una página con Typst",
+        )
+        fit = render_cv_single_page(payload, args.out, args.template)
+        rendered_cv = TailoredCV.model_validate(
+            {
+                key: value
+                for key, value in fit.data.items()
+                if key not in {"personal", "layout", "schema"}
+            },
+            context={"enabled_sections": set(schema.sections)},
+        )
+        filter_keywords_to_cv(rendered_cv)
+        fit.data["ats_keywords_matched"] = rendered_cv.ats_keywords_matched
+        json_path = _save_json(fit.data, args.out) if args.keep_json else None
+        feedback = build_feedback(
+            profile,
+            rendered_cv,
+            job_description,
+            company=company,
+            schema=schema,
+        )
+        _emit_progress(
+            args.progress,
+            "ats",
+            "Verificando texto, secciones y keywords",
+        )
+        report = verify_ats(
+            args.out,
+            profile.personal,
+            rendered_cv,
+            profile=profile,
+            job_description=job_description,
+            schema=schema,
+        )
+        judgment: AtsJudgment | None = None
+        if args.judge:
+            _emit_progress(
+                args.progress,
+                "judge",
+                "Evaluando el CV con el juez ATS independiente",
+            )
+            judgment = judge_cv(
+                extract_text(args.out),
+                job_description,
+                ats_report=report,
+                schema=schema,
+                provider=args.judge_provider or args.provider,
+                model=args.judge_model or args.model,
+            )
+    except (
+        TailorError,
+        RenderError,
+        AtsError,
+        ProfileStoreError,
+        FileNotFoundError,
+        ValidationError,
+        OSError,
+        ValueError,
+    ) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.result_json is not None:
+        _write_result(
+            args.result_json,
+            args.out,
+            json_path,
+            profile,
+            rendered_cv,
+            report,
+            feedback,
+            company,
+            schema=schema,
+            judgment=judgment,
+        )
+    _emit_progress(args.progress, "done", "PDF generado y verificado")
+    _print_result(args.out, rendered_cv, report, json_path, judgment=judgment)
+    return 0 if report.passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,262 @@
+export interface AtsCheck {
+  name: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface ProjectFeedback {
+  name: string;
+  reason: string;
+  matched_technologies: string[];
+}
+
+export interface ExperienceFeedback {
+  company: string;
+  title: string;
+  reason: string;
+  matched_terms: string[];
+}
+
+export interface TechnologyFeedback {
+  name: string;
+  status: "covered" | "omitted";
+  reason: string;
+}
+
+export interface CompanyFeedback {
+  name: string;
+  researched: boolean;
+  reason: string;
+}
+
+export interface CompanyInfo {
+  name: string;
+  url: string | null;
+  researched: boolean;
+  facts: string[];
+  summary_angle: string | null;
+  source: string | null;
+  error: string | null;
+}
+
+export interface CvFeedback {
+  company?: CompanyFeedback | null;
+  projects: ProjectFeedback[];
+  omitted_projects: ProjectFeedback[];
+  experiences: ExperienceFeedback[];
+  omitted_experiences: ExperienceFeedback[];
+  technologies: TechnologyFeedback[];
+}
+
+export interface ScoreComponent {
+  name: string;
+  weight: number;
+  ratio: number;
+  points: number;
+  detail: string;
+}
+
+export type CvSchemaId = "it" | "general";
+export type CvSectionKey =
+  | "summary"
+  | "experience"
+  | "projects"
+  | "skills"
+  | "education"
+  | "certifications"
+  | "languages"
+  | "references";
+
+export interface CvSectionOption {
+  key: CvSectionKey;
+  label: string;
+}
+
+export interface CvSchemaPreset {
+  id: CvSchemaId;
+  name: string;
+  description: string;
+  default_sections: CvSectionKey[];
+  include_tech_links: boolean;
+  include_availability: boolean;
+  labels: {
+    es: Record<string, string>;
+    en: Record<string, string>;
+  };
+  available_sections: CvSectionOption[];
+}
+
+export interface SchemasResponse {
+  ok: boolean;
+  schemas: CvSchemaPreset[];
+  error?: string;
+}
+
+export interface CvResultSchema {
+  id: CvSchemaId;
+  name: string;
+  sections: CvSectionKey[];
+  include_tech_links: boolean;
+  include_availability: boolean;
+}
+
+export interface RequirementCheck {
+  requirement: string;
+  status: "met" | "partial" | "missing";
+  evidence: string | null;
+}
+
+export interface JudgeRubric {
+  must_have_score: number;
+  experience_score: number;
+  skills_keywords_score: number;
+  clarity_fit_score: number;
+}
+
+export interface AtsJudgment {
+  evaluated: boolean;
+  score: number | null;
+  verdict: "alto" | "medio" | "bajo" | null;
+  rubric: JudgeRubric | null;
+  must_have: RequirementCheck[];
+  nice_to_have: RequirementCheck[];
+  matched_keywords: string[];
+  missing_keywords: string[];
+  summary: string | null;
+  recommendations: string[];
+  provider: string | null;
+  model: string | null;
+  error: string | null;
+}
+
+export interface CvResult {
+  pdf_path: string;
+  json_path: string | null;
+  candidate_name: string;
+  lang: "es" | "en";
+  schema?: CvResultSchema | null;
+  company?: CompanyInfo | null;
+  keywords: string[];
+  missing_keywords: string[];
+  gaps: string[];
+  feedback?: CvFeedback;
+  ats_passed: boolean;
+  ats_score: number;
+  technical_score?: number;
+  judge?: AtsJudgment | null;
+  score_components?: ScoreComponent[];
+  checks: AtsCheck[];
+}
+
+export interface ProfileSummary {
+  id: string;
+  name: string;
+  file: string;
+  default: boolean;
+  default_schema?: CvSchemaId;
+}
+
+export interface ProfilesResponse {
+  ok: boolean;
+  profiles: ProfileSummary[];
+  error?: string;
+}
+
+export interface ImportProfileResponse {
+  ok: boolean;
+  canceled?: boolean;
+  profile?: ProfileSummary;
+  error?: string;
+}
+
+export interface ConfigResponse {
+  ok: boolean;
+  provider?: string;
+  model?: string;
+  available?: string[];
+  models?: Record<string, string[]>;
+  error?: string;
+}
+
+export type CvLanguage = "es" | "en";
+export type CvLanguageOption = "auto" | CvLanguage;
+
+export interface GenerateResponse {
+  ok: boolean;
+  canceled?: boolean;
+  code?: number;
+  pdfBase64?: string;
+  fileName?: string;
+  result?: CvResult | null;
+  error?: string;
+}
+
+export interface ProgressEvent {
+  stage: "loading" | "company" | "llm" | "rendering" | "ats" | "judge" | "done";
+  message: string;
+}
+
+export type ExpectedFit = "alto" | "medio" | "bajo";
+
+export interface SampleJob {
+  id: string;
+  file: string;
+  title: string;
+  schema: CvSchemaId;
+  expected_fit: ExpectedFit;
+  description: string;
+}
+
+export interface SamplesResponse {
+  ok: boolean;
+  samples: SampleJob[];
+  error?: string;
+}
+
+export interface SavePdfOptions {
+  fileName: string;
+  overwrite?: boolean;
+}
+
+export interface SavePdfResponse {
+  ok: boolean;
+  canceled?: boolean;
+  exists?: boolean;
+  fileName?: string;
+  path?: string;
+  error?: string;
+}
+
+export interface CvAgentApi {
+  getConfig: () => Promise<ConfigResponse>;
+  listProfiles: () => Promise<ProfilesResponse>;
+  listSchemas?: () => Promise<SchemasResponse>;
+  importProfile: () => Promise<ImportProfileResponse>;
+  generate: (payload: {
+    jobText: string;
+    provider?: string;
+    model?: string;
+    profile?: string;
+    company?: string;
+    companyUrl?: string;
+    lang?: CvLanguage;
+    schema?: CvSchemaId;
+    sections?: CvSectionKey[];
+    includeTechLinks?: boolean;
+    useJudge?: boolean;
+  }) => Promise<GenerateResponse>;
+  cancel: () => Promise<{ ok: boolean }>;
+  listSamples?: () => Promise<SamplesResponse>;
+  loadSample: (sampleId?: string) => Promise<string>;
+  savePdf: (options: SavePdfOptions) => Promise<SavePdfResponse>;
+  discardPdf?: () => Promise<{ ok: boolean }>;
+  openPdf: () => Promise<{ ok: boolean; error?: string }>;
+  revealPdf: () => Promise<{ ok: boolean; error?: string }>;
+  onProgress: (callback: (event: ProgressEvent) => void) => () => void;
+}
+
+declare global {
+  interface Window {
+    cvAgent?: CvAgentApi;
+  }
+}

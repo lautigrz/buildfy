@@ -1,0 +1,216 @@
+# cv-agent
+
+Generador local de CVs en **PDF de una sola página A4** optimizados para filtros **ATS**, impulsado por LLMs con **guardia anti-invención**, **múltiples esquemas de CV (IT y General / No-IT)**, **selección granular de secciones** y un **Juez ATS independiente** que evalúa la probabilidad real de pasar el filtro.
+
+> **Principio central:** tu perfil JSON es la única fuente de verdad. El modelo solo **selecciona, ordena y reformula** hechos que existen en tu perfil; nunca inventa empresas, fechas, tecnologías, métricas, certificaciones ni referencias.
+
+---
+
+## ¿Qué resuelve?
+
+Adaptar un CV manualmente para cada aviso lleva tiempo y suele romper el formato o dejar fuera palabras clave importantes. `cv-agent` automatiza el proceso manteniendo control total sobre la veracidad y el diseño:
+
+- **Múltiples perfiles y esquemas:** usá el mismo perfil (o varios JSON en `data/profiles/`) para postularte tanto a puestos **IT** (con proyectos, stack técnico y links a GitHub/Portfolio) como a puestos **fuera de IT** (*General / Primer empleo*: comercio, logística, reposición, atención al cliente, administración), ocultando secciones irrelevantes y adaptando títulos y tono.
+- **Secciones activables a medida:** elegí qué secciones incluir en cada generación (`Resumen`, `Experiencia`, `Proyectos`, `Habilidades`, `Educación`, `Certificaciones / Cursos`, `Idiomas`, `Referencias`) y si mostrar links técnicos.
+- **Diseño limpio en 1 página A4:** compila con **Typst** (adaptación vendorizada de `silver-dev-cv` 1.0.2, sin tablas ni columnas complejas que confundan a los ATS) y ajusta automáticamente tipografía/márgenes o recorta contenido secundario para no pasar de una página.
+- **Evaluación en dos capas (Chequeo técnico + Juez ATS):**
+  1. **Chequeo técnico determinístico (`src/ats.py`)**: valida texto extraíble, longitud de 1 página, contacto y orden de secciones.
+  2. **Juez ATS independiente (`src/judge.py`)**: una segunda llamada al LLM evalúa **únicamente el texto extraído del PDF final** frente a la descripción original del puesto, clasifica requisitos **excluyentes** vs. **deseables**, aplica topes estrictos si falta un excluyente y entrega recomendaciones accionables.
+- **Sin basura de archivos:** los PDFs de vista previa se generan en una carpeta temporal y **se borran automáticamente** si no los descargás. Al guardar, elegís el nombre del archivo, se guarda en `CV_OUTPUT_DIR` (configurable en `.env`) y te avisa antes de reemplazar un archivo existente.
+- **Escenarios de prueba integrados:** incluye avisos de ejemplo de **alto, medio y bajo encaje** tanto para IT como para General para validar rápidamente el comportamiento del ATS y del Juez.
+
+---
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+    subgraph Interfaces
+        CLI["CLI\npython -m src.main"]
+        UI["Frontend React + Vite\n(Electron o Web)"]
+        Bridge["Electron IPC (main.cjs)\no HTTP/SSE (src/server.py)"]
+        UI --> Bridge
+    end
+
+    subgraph Pipeline["Pipeline Python (src/)"]
+        Inputs["Perfil JSON (profiles.py)\nEsquema y Secciones (cv_schemas.py)\nEmpresa opcional (company.py)"]
+        Tailor["Generación + Anti-invención\n(tailor.py + providers.py + schema.py)"]
+        Render["Compilación Typst 1 pág.\n(render.py + templates/cv.typ)"]
+        ATS["Chequeo técnico ATS\n(ats.py)"]
+        Judge["Juez ATS independiente\n(judge.py)"]
+        Feedback["Feedback de selección\n(feedback.py)"]
+
+        Inputs --> Tailor --> Render --> ATS --> Judge --> Feedback
+    end
+
+    CLI --> Inputs
+    Bridge --> CLI
+    Render -->|"Preview temporal\n(se borra si no se descarga)"| UI
+    UI -->|"Guardar con nombre\n+ chequeo de reemplazo"| Out["CV_OUTPUT_DIR\n(default: output/)"]
+```
+
+### Capas principales
+
+1. **Modelos y esquemas (`src/schema.py`, `src/cv_schemas.py`, `src/profiles.py`)**
+   - `Profile` soporta categorías estándar de IT y **categorías dinámicas en `skills`** (ej. `reposicion_y_logistica`, `herramientas_administrativas`, `habilidades_blandas`), además de `personal.availability`, `references` y `default_schema`.
+   - `cv_schemas.py` centraliza los presets (`it` y `general`), sus etiquetas en ES/EN, secciones por defecto y visibilidad de links técnicos y disponibilidad.
+2. **Proveedores LLM y generación (`src/providers.py`, `src/tailor.py`, `src/company.py`)**
+   - Soporta **Gemini**, **Anthropic**, **OpenAI** (y gateways compatibles), **DeepSeek** y **OpenRouter**.
+   - `tailor.py` construye prompts dinámicos según el esquema y las secciones habilitadas, valida con Pydantic v2 y ejecuta `validate_against_profile` para rechazar cualquier dato inventado, porcentaje no respaldado, estudio finalizado en presente o adjetivo de relleno. Si el modelo omite links de proyectos o certificaciones presentes en el perfil, los restaura automáticamente.
+   - `company.py` (opcional) descarga el sitio oficial de la empresa indicada para orientar únicamente el ángulo del resumen, sin agregar hechos al candidato.
+3. **Renderizado a 1 página (`src/render.py`, `templates/cv.typ`)**
+   - Escribe `data.json` + plantilla en un directorio temporal y compila con el paquete Python `typst` (fallback al CLI `typst`) usando `@preview/silver-dev-cv:1.0.2` vendorizado en `templates/vendor/typst/packages`.
+   - `render_cv_single_page` compacta layout y recorta gradualmente secciones secundarias si supera 1 página A4.
+4. **Verificación ATS, Juez y Feedback (`src/ats.py`, `src/judge.py`, `src/feedback.py`)**
+   - `ats.py` extrae el texto real del PDF (`pdftotext` o `pypdf`) y verifica legibilidad, longitud, contacto y orden de secciones según el esquema activo.
+   - `judge.py` evalúa el texto del PDF contra el aviso con una rúbrica de 100 puntos (`must_have` 40, experiencia 25, keywords/herramientas 20, claridad/rubro 15) y aplica topes determinísticos (máx. 65 con 1 excluyente faltante, máx. 45 con 2+, máx. 40 si falla un chequeo técnico duro).
+   - `feedback.py` explica qué proyectos, habilidades y experiencias se priorizaron y qué quedó fuera.
+5. **Interfaces (`frontend/`, `src/server.py`, `src/samples.py`)**
+   - **Escritorio (Electron):** `frontend/electron/main.cjs` invoca el CLI por subprocess sin servidor HTTP y recibe progreso en tiempo real vía `@@PROGRESS`.
+   - **Web local:** `src/server.py` expone la misma API por HTTP/SSE y sirve el build estático de React.
+   - **Catálogo de ejemplos:** `src/samples.py` lista y carga los escenarios de prueba de `jobs/*.txt`.
+
+---
+
+## Estructura del proyecto
+
+```text
+cv-agent/
+├── data/
+│   ├── profile.json                  # perfil IT por defecto
+│   └── profiles/                     # perfiles adicionales (ej. general.json)
+├── jobs/
+│   ├── ejemplo.txt                   # ejemplo base
+│   ├── it-alto-encaje.txt            # escenarios de prueba IT (alto/medio/bajo)
+│   ├── it-encaje-medio.txt
+│   ├── it-bajo-encaje.txt
+│   ├── general-alto-encaje.txt       # escenarios de prueba General (alto/medio/bajo)
+│   ├── general-bajo-encaje.txt
+│   └── general-muy-bajo-encaje.txt
+├── templates/
+│   ├── cv.typ                        # plantilla Typst dinámica (1 página A4)
+│   └── vendor/typst/packages/        # silver-dev-cv 1.0.2 vendorizado
+├── src/
+│   ├── main.py                       # CLI principal
+│   ├── server.py                     # servidor HTTP/SSE local para modo navegador
+│   ├── cv_schemas.py                 # presets de esquemas (it, general) y secciones
+│   ├── schema.py                     # modelos Pydantic (Profile, TailoredCV, etc.)
+│   ├── profiles.py                   # descubrimiento, resolución e importación
+│   ├── samples.py                    # catálogo de avisos de ejemplo
+│   ├── providers.py                  # Gemini / Anthropic / OpenAI / DeepSeek / OpenRouter
+│   ├── company.py                    # investigación opcional del sitio de la empresa
+│   ├── tailor.py                     # prompts dinámicos, reintento y anti-invención
+│   ├── render.py                     # Typst -> PDF + ajuste automático a 1 página
+│   ├── ats.py                        # verificación técnica ATS determinística
+│   ├── judge.py                      # juez ATS independiente (LLM + calibración)
+│   ├── feedback.py                   # explicación de selección y omisiones
+│   └── env.py                        # cargador liviano de .env
+├── frontend/
+│   ├── electron/                     # main.cjs + preload.cjs (puente IPC <-> Python)
+│   └── src/                          # React + TypeScript + Tailwind + shadcn/ui
+├── tests/                            # suite Pytest (172 tests)
+└── output/                           # carpeta de salida por defecto (gitignored)
+```
+
+---
+
+## Requisitos e instalación
+
+- **Python 3.11+**
+- **Node.js 20.19+ o 22.12+** (para la UI React/Electron)
+- Una API key de **Gemini**, **Anthropic**, **OpenAI**, **DeepSeek** u **OpenRouter** (o `CV_BASE_URL` local compatible con OpenAI).
+- **Typst** ya viene incluido mediante el paquete Python `typst` (el CLI es opcional como fallback).
+
+```powershell
+# Backend Python (desde la raíz del repo)
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev]"
+
+# Frontend React / Electron
+cd frontend
+npm install
+```
+
+---
+
+## Configuración (`.env` o variables de entorno)
+
+Creá un archivo `.env` en la raíz del proyecto (ignorado por git) o exportá las variables en tu terminal:
+
+| Variable | Descripción |
+| --- | --- |
+| `GEMINI_API_KEY` / `GOOGLE_API_KEY` | API key de Google Gemini (default: `gemini-2.5-flash`). |
+| `ANTHROPIC_API_KEY` | API key de Anthropic (default: `claude-sonnet-4-5`). |
+| `OPENAI_API_KEY` | API key de OpenAI o endpoint compatible (default: `gpt-4o-mini`). |
+| `DEEPSEEK_API_KEY` | API key de DeepSeek (default: `deepseek-flash`). |
+| `OPENROUTER_API_KEY` | API key de OpenRouter (default: `openai/gpt-4o-mini`). |
+| `CV_PROVIDER` / `CV_MODEL` | Proveedor y modelo por defecto para la CLI. |
+| `CV_JUDGE_PROVIDER` / `CV_JUDGE_MODEL` | Proveedor y modelo opcional para el Juez ATS (default: el mismo del generador). |
+| `CV_OUTPUT_DIR` | Directorio donde se guardan los PDFs descargados desde la UI (default: `output`). |
+
+---
+
+## Uso
+
+### 1. Interfaz de escritorio (Electron)
+
+```powershell
+cd frontend
+npm run dev
+```
+
+Para compilar y correr la versión empaquetada:
+
+```powershell
+cd frontend
+npm run build
+npm start
+```
+
+### 2. Modo web local (navegador)
+
+```powershell
+cd frontend
+npm run build
+cd ..
+python -m src.server --port 8000
+```
+
+Abrí `http://127.0.0.1:8000` en tu navegador.
+
+### 3. Línea de comandos (CLI)
+
+Invocá siempre desde la raíz del repositorio con `-m src.main`:
+
+```powershell
+# CV IT (esquema por defecto + juez ATS activado)
+python -m src.main --job jobs/it-alto-encaje.txt --out output/cv-it.pdf
+
+# CV General / Primer empleo (sin proyectos ni links técnicos)
+python -m src.main --job jobs/general-alto-encaje.txt --out output/cv-general.pdf `
+  --profile general.json --schema general
+
+# Personalizando secciones y omitiendo el juez ATS
+python -m src.main --job jobs/general-alto-encaje.txt --out output/cv-custom.pdf `
+  --profile general.json --schema general `
+  --sections summary,experience,skills,education,languages --no-tech-links --no-judge
+```
+
+Flags principales: `--job`, `--out`, `--profile`, `--schema {it,general}`, `--sections`, `--tech-links` / `--no-tech-links`, `--lang {es,en}`, `--company`, `--company-url`, `--provider`, `--model`, `--judge` / `--no-judge`, `--judge-provider`, `--judge-model`, `--keep-json`, `--progress`, `--result-json`.
+
+Códigos de salida: `0` = ATS técnico pass, `1` = PDF generado con observaciones ATS, `2` = error de pipeline.
+
+---
+
+## Tests y verificaciones
+
+```powershell
+# Suite completa de Python (schema, esquemas de CV, anti-invención, Typst, ATS, juez, servidor, CLI)
+python -m pytest
+
+# Build y lint del frontend
+cd frontend
+npm run build
+npm run lint
+```

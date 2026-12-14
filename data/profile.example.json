@@ -1,0 +1,89 @@
+{
+  "personal": {
+    "name": "Lucía Fernández",
+    "email": "lucia.fernandez@example.com",
+    "phone": "+54 11 5555 1234",
+    "location": "Buenos Aires, Argentina",
+    "linkedin": "https://www.linkedin.com/in/luciafernandez",
+    "github": "https://github.com/luciafernandez"
+  },
+  "summary_base": "Backend engineer with 7 years of experience building Python services.",
+  "experience": [
+    {
+      "company": "Nimbus Labs",
+      "title": "Senior Backend Engineer",
+      "start": "2022-03",
+      "end": null,
+      "location": "Buenos Aires, Argentina (Remote)",
+      "achievements": [
+        {
+          "text": "Reduje la latencia p95 un 38% migrando un monolito a microservicios.",
+          "tags": ["Python", "FastAPI", "PostgreSQL", "Redis", "AWS", "Docker"]
+        }
+      ]
+    },
+    {
+      "company": "Acme Retail",
+      "title": "Backend Engineer",
+      "start": "2019-06",
+      "end": "2022-02",
+      "location": "Buenos Aires, Argentina",
+      "achievements": [
+        {
+          "text": "Automaticé procesos internos con Python, Flask y PostgreSQL.",
+          "tags": ["Python", "Flask", "PostgreSQL", "Docker", "AWS"]
+        }
+      ]
+    },
+    {
+      "company": "DataForge",
+      "title": "Junior Software Engineer",
+      "start": "2017-08",
+      "end": "2019-05",
+      "location": "Córdoba, Argentina (Remote)",
+      "achievements": [
+        {
+          "text": "Reduje el tiempo de resolución de tickets un 25% y subí la cobertura de 41% a 78%.",
+          "tags": ["Python", "JavaScript", "MySQL", "SQL"]
+        }
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "name": "FleetPulse",
+      "description": "Real-time fleet tracking API for small logistics companies.",
+      "technologies": ["Python", "FastAPI", "PostgreSQL", "Redis", "Docker"],
+      "link": "https://github.com/luciafernandez/fleetpulse",
+      "highlights": [
+        "Processes telemetry from 300 vehicles with a FastAPI ingestion endpoint."
+      ]
+    }
+  ],
+  "skills": {
+    "languages": ["Python", "SQL", "JavaScript"],
+    "frameworks": ["FastAPI", "Django", "Flask"],
+    "cloud": ["AWS", "Docker", "CI/CD", "GitHub Actions"],
+    "databases": ["PostgreSQL", "Redis", "MySQL"],
+    "tools": []
+  },
+  "education": [
+    {
+      "institution": "Universidad Tecnológica Nacional",
+      "degree": "BSc in Information Systems Engineering",
+      "dates": "2013 - 2019",
+      "location": "Córdoba, Argentina"
+    }
+  ],
+  "certifications": [
+    {
+      "name": "AWS Certified Solutions Architect - Associate",
+      "issuer": "Amazon Web Services",
+      "date": "2023"
+    }
+  ],
+  "languages": [
+    { "name": "Spanish", "level": "Native" },
+    { "name": "English", "level": "C1" }
+  ]
+}

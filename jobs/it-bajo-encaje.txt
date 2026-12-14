@@ -1,0 +1,16 @@
+Senior Data & Machine Learning Engineer
+
+Buscamos un Senior Data & ML Engineer para liderar nuestra plataforma analítica y pipelines de datos a gran escala.
+
+Responsabilidades:
+- Diseñar e implementar pipelines batch y streaming con Python, PySpark y Apache Airflow.
+- Administrar data warehouses en Snowflake y modelado analítico con dbt.
+- Desplegar modelos de Machine Learning en producción con MLflow, SageMaker y Kubernetes.
+- Definir infraestructura como código con Terraform en GCP y AWS.
+
+Requisitos excluyentes:
+- 5+ años de experiencia profesional en Data Engineering o Machine Learning Engineering.
+- Dominio avanzado de Python, PySpark, Apache Airflow y Snowflake.
+- Experiencia comprobable entrenando y monitoreando modelos de ML en producción.
+- Inglés avanzado (C1) excluyente para trabajar con stakeholders globales.
+- Título de grado en Ciencia de Datos, Ingeniería en Sistemas o Estadística.

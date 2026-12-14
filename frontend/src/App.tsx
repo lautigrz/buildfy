@@ -1,0 +1,598 @@
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+
+import { BriefPanel } from "@/components/brief-panel";
+import { ProofPanel } from "@/components/proof-panel";
+import { ResultNotes } from "@/components/result-notes";
+import { TopBar } from "@/components/top-bar";
+import { Toaster } from "@/components/ui/sonner";
+import { getCvAgentApi } from "@/lib/browser-api";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { base64ToBytes, downloadPdf } from "@/lib/pdf";
+import type {
+  ConfigResponse,
+  CvLanguageOption,
+  CvResult,
+  CvSchemaId,
+  CvSchemaPreset,
+  CvSectionKey,
+  ProfileSummary,
+  ProgressEvent,
+  SampleJob,
+} from "@/types/cv-agent";
+import type { RunStage, RunStatus } from "@/types/run";
+
+const FALLBACK_SECTIONS: { key: CvSectionKey; label: string }[] = [
+  { key: "summary", label: "Resumen / Perfil" },
+  { key: "experience", label: "Experiencia" },
+  { key: "projects", label: "Proyectos" },
+  { key: "skills", label: "Habilidades" },
+  { key: "education", label: "Educación" },
+  { key: "certifications", label: "Certificaciones / Cursos" },
+  { key: "languages", label: "Idiomas" },
+  { key: "references", label: "Referencias" },
+];
+
+const FALLBACK_SCHEMAS: CvSchemaPreset[] = [
+  {
+    id: "it",
+    name: "Tecnología / IT",
+    description:
+      "Enfocado en puestos técnicos: incluye proyectos, stack de habilidades técnicas, certificaciones y links a GitHub/Portfolio.",
+    default_sections: [
+      "summary",
+      "experience",
+      "projects",
+      "skills",
+      "education",
+      "certifications",
+      "languages",
+    ],
+    include_tech_links: true,
+    include_availability: false,
+    labels: { es: {}, en: {} },
+    available_sections: FALLBACK_SECTIONS,
+  },
+  {
+    id: "general",
+    name: "General / Primer empleo",
+    description:
+      "Para puestos fuera de IT (comercio, atención al cliente, administración, oficios o primer empleo): omite proyectos y links técnicos por defecto.",
+    default_sections: [
+      "summary",
+      "experience",
+      "skills",
+      "education",
+      "certifications",
+      "languages",
+      "references",
+    ],
+    include_tech_links: false,
+    include_availability: true,
+    labels: { es: {}, en: {} },
+    available_sections: FALLBACK_SECTIONS,
+  },
+];
+
+export default function App() {
+  const [jobText, setJobText] = useState("");
+  const [companyName, setCompanyName] = useState("");
+  const [companyUrl, setCompanyUrl] = useState("");
+  const [lang, setLang] = useState<CvLanguageOption>("auto");
+  const [schemas, setSchemas] = useState<CvSchemaPreset[]>(FALLBACK_SCHEMAS);
+  const [samples, setSamples] = useState<SampleJob[]>([]);
+  const [schemaId, setSchemaId] = useState<CvSchemaId>("it");
+  const [selectedSections, setSelectedSections] = useState<CvSectionKey[]>(
+    FALLBACK_SCHEMAS[0].default_sections,
+  );
+  const [includeTechLinks, setIncludeTechLinks] = useState<boolean>(
+    FALLBACK_SCHEMAS[0].include_tech_links,
+  );
+  const [useJudge, setUseJudge] = useState<boolean>(true);
+  const [status, setStatus] = useState<RunStatus>("idle");
+  const [stage, setStage] = useState<RunStage>("idle");
+  const [config, setConfig] = useState<ConfigResponse | null>(null);
+  const [configLoading, setConfigLoading] = useState(true);
+  const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
+  const [profilesLoading, setProfilesLoading] = useState(true);
+  const [profileId, setProfileId] = useState<string | null>(null);
+  const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
+  const [result, setResult] = useState<CvResult | null>(null);
+  const [pdfBase64, setPdfBase64] = useState<string | null>(null);
+  const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
+  const [fileName, setFileName] = useState<string | null>(null);
+  const [downloadName, setDownloadName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const refreshConfig = useCallback(async () => {
+    const api = getCvAgentApi();
+    if (!api) {
+      setConfig({
+        ok: false,
+        error: "Abrí esta interfaz con Electron: npm run dev.",
+      });
+      setConfigLoading(false);
+      return;
+    }
+
+    setConfigLoading(true);
+    try {
+      const data = await api.getConfig();
+      setConfig(data);
+      if (data.ok) {
+        setSelectedProvider((current) =>
+          current && data.available?.includes(current)
+            ? current
+            : data.provider ?? null,
+        );
+        setSelectedModel((current) => current ?? data.model ?? null);
+      }
+    } catch (reason) {
+      setConfig({
+        ok: false,
+        error:
+          reason instanceof Error
+            ? reason.message
+            : "No se pudo leer la configuración.",
+      });
+    } finally {
+      setConfigLoading(false);
+    }
+  }, []);
+
+  const selectProvider = useCallback(
+    (next: string) => {
+      setSelectedProvider(next);
+      const options = config?.models?.[next] ?? [];
+      setSelectedModel(
+        options[0] ??
+          (config?.provider === next ? (config.model ?? null) : null),
+      );
+    },
+    [config],
+  );
+
+  const loadProfiles = useCallback(async () => {
+    const api = getCvAgentApi();
+    if (!api) {
+      setProfiles([]);
+      setProfilesLoading(false);
+      return;
+    }
+
+    setProfilesLoading(true);
+    try {
+      const data = await api.listProfiles();
+      if (!data.ok) {
+        setProfiles([]);
+        toast.error(data.error ?? "No se pudieron cargar los perfiles.");
+        return;
+      }
+      setProfiles(data.profiles);
+      setProfileId((current) => {
+        if (current && data.profiles.some((item) => item.id === current)) {
+          return current;
+        }
+        return (
+          data.profiles.find((item) => item.default)?.id ??
+          data.profiles[0]?.id ??
+          null
+        );
+      });
+    } catch (reason) {
+      setProfiles([]);
+      toast.error(
+        reason instanceof Error
+          ? reason.message
+          : "No se pudieron cargar los perfiles.",
+      );
+    } finally {
+      setProfilesLoading(false);
+    }
+  }, []);
+
+  const importProfile = useCallback(async () => {
+    const api = getCvAgentApi();
+    if (!api) return;
+    const response = await api.importProfile();
+    if (response.canceled) return;
+    if (!response.ok || !response.profile) {
+      toast.error(response.error ?? "No se pudo importar el perfil.");
+      return;
+    }
+    await loadProfiles();
+    setProfileId(response.profile.id);
+    toast.success(`Perfil importado: ${response.profile.name}`);
+  }, [loadProfiles]);
+
+  const applySchemaPreset = useCallback(
+    (nextId: CvSchemaId, catalog?: CvSchemaPreset[]) => {
+      const list = catalog ?? schemas;
+      const preset = list.find((item) => item.id === nextId) ?? list[0];
+      if (!preset) return;
+      setSchemaId(preset.id);
+      setSelectedSections([...preset.default_sections]);
+      setIncludeTechLinks(preset.include_tech_links);
+    },
+    [schemas],
+  );
+
+  const toggleSection = useCallback((key: CvSectionKey) => {
+    setSelectedSections((current) => {
+      if (current.includes(key)) {
+        if (current.length <= 1) {
+          toast.info("El CV debe incluir al menos una sección.");
+          return current;
+        }
+        return current.filter((item) => item !== key);
+      }
+      return [...current, key];
+    });
+  }, []);
+
+  const handleProfileChange = useCallback(
+    (nextId: string) => {
+      setProfileId(nextId);
+      const selected = profiles.find((item) => item.id === nextId);
+      if (selected?.default_schema) {
+        applySchemaPreset(selected.default_schema);
+      }
+    },
+    [applySchemaPreset, profiles],
+  );
+
+  const loadSchemas = useCallback(async () => {
+    const api = getCvAgentApi();
+    if (!api?.listSchemas) return;
+    try {
+      const data = await api.listSchemas();
+      if (data.ok && data.schemas.length > 0) {
+        setSchemas(data.schemas);
+      }
+    } catch {
+      /* mantener presets locales */
+    }
+  }, []);
+
+  const loadSamples = useCallback(async () => {
+    const api = getCvAgentApi();
+    if (!api?.listSamples) return;
+    try {
+      const data = await api.listSamples();
+      if (data.ok && data.samples.length > 0) {
+        setSamples(data.samples);
+      }
+    } catch {
+      /* noop */
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshConfig();
+    void loadProfiles();
+    void loadSchemas();
+    void loadSamples();
+  }, [refreshConfig, loadProfiles, loadSchemas, loadSamples]);
+
+  useEffect(() => {
+    const api = getCvAgentApi();
+    if (!api) return;
+    return api.onProgress((event: ProgressEvent) => {
+      setStage(event.stage);
+    });
+  }, []);
+
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      if (!window.cvAgent && navigator.sendBeacon) {
+        navigator.sendBeacon("/api/pdf/discard");
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
+
+  const generate = useCallback(async () => {
+    if (status === "generating") return;
+
+    const job = jobText.trim();
+    if (!job) {
+      document.getElementById("job-description")?.focus();
+      toast.error("Pegá la descripción del puesto.");
+      return;
+    }
+
+    const api = getCvAgentApi();
+    if (!api) {
+      toast.error("Abrí la app con Electron para ejecutar el pipeline.");
+      return;
+    }
+
+    setStatus("generating");
+    setStage("loading");
+    setError(null);
+    setResult(null);
+    setPdfBase64(null);
+    setPdfBytes(null);
+    setFileName(null);
+
+    try {
+      const response = await api.generate({
+        jobText: job,
+        provider: selectedProvider ?? undefined,
+        model: selectedModel?.trim() || undefined,
+        profile: profileId ?? undefined,
+        company: companyName.trim() || undefined,
+        companyUrl: companyUrl.trim() || undefined,
+        lang: lang === "auto" ? undefined : lang,
+        schema: schemaId,
+        sections: selectedSections,
+        includeTechLinks,
+        useJudge,
+      });
+
+      if (response.canceled) {
+        setStatus("idle");
+        setStage("idle");
+        toast.info("Generación cancelada.");
+        return;
+      }
+
+      if (!response.ok || !response.pdfBase64) {
+        const message =
+          response.error ?? "El pipeline no pudo producir un PDF.";
+        setStatus("error");
+        setError(message);
+        toast.error("No se pudo generar el PDF.");
+        return;
+      }
+
+      setPdfBase64(response.pdfBase64);
+      setPdfBytes(base64ToBytes(response.pdfBase64));
+      const suggested = response.result?.candidate_name
+        ? `CV-${response.result.candidate_name.trim().replace(/\s+/g, "-")}`
+        : (response.fileName ?? "cv.pdf").replace(/\.pdf$/i, "");
+      setFileName(`${suggested}.pdf`);
+      setDownloadName(suggested);
+      setResult(response.result ?? null);
+      setStatus("success");
+      setStage("done");
+
+      if (response.result?.ats_passed === false) {
+        toast.warning("PDF generado. El ATS marcó observaciones.");
+      } else {
+        toast.success("PDF generado y verificado.");
+      }
+    } catch (reason) {
+      const message =
+        reason instanceof Error ? reason.message : "Error inesperado.";
+      setStatus("error");
+      setError(message);
+      toast.error(message);
+    }
+  }, [
+    companyName,
+    companyUrl,
+    includeTechLinks,
+    jobText,
+    lang,
+    profileId,
+    schemaId,
+    selectedModel,
+    selectedProvider,
+    selectedSections,
+    status,
+    useJudge,
+  ]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+        event.preventDefault();
+        void generate();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [generate]);
+
+  const cancel = useCallback(async () => {
+    await getCvAgentApi().cancel();
+  }, []);
+
+  const clearJob = useCallback(() => {
+    const previous = jobText;
+    if (!previous) return;
+    setJobText("");
+    toast("Brief borrado.", {
+      action: {
+        label: "Deshacer",
+        onClick: () => setJobText(previous),
+      },
+    });
+  }, [jobText]);
+
+  const loadSample = useCallback(
+    async (sample?: SampleJob) => {
+      const api = getCvAgentApi();
+      if (!api) {
+        toast.error("Abrí la app con Electron para cargar el ejemplo.");
+        return;
+      }
+      const text = await api.loadSample(sample?.id);
+      if (!text) {
+        toast.error("No se encontró el archivo de ejemplo.");
+        return;
+      }
+      setJobText(text);
+      if (sample) {
+        applySchemaPreset(sample.schema);
+        const matchingProfile = profiles.find(
+          (item) =>
+            (sample.schema === "general" && item.default_schema === "general") ||
+            (sample.schema === "it" && !item.default_schema),
+        );
+        if (matchingProfile) {
+          setProfileId(matchingProfile.id);
+        }
+        toast.success(`Ejemplo cargado: ${sample.title}`);
+      } else {
+        toast.success("Ejemplo cargado.");
+      }
+    },
+    [applySchemaPreset, profiles],
+  );
+
+  const download = useCallback(async () => {
+    const desiredName = downloadName.trim();
+    if (!desiredName) {
+      document.getElementById("pdf-file-name")?.focus();
+      toast.error("Ingresá un nombre para guardar el PDF.");
+      return;
+    }
+
+    const api = getCvAgentApi();
+    if (api?.savePdf) {
+      let response = await api.savePdf({
+        fileName: desiredName,
+        overwrite: false,
+      });
+      if (response.canceled) return;
+
+      if (response.exists) {
+        const displayName = response.fileName ?? `${desiredName}.pdf`;
+        const confirmed = window.confirm(
+          `Ya existe un archivo llamado "${displayName}" en el directorio de salida.\n\nSi aceptás, se va a reemplazar. ¿Querés continuar?`,
+        );
+        if (!confirmed) {
+          toast.info("Guardado cancelado. Cambiá el nombre para no reemplazarlo.");
+          return;
+        }
+        response = await api.savePdf({
+          fileName: desiredName,
+          overwrite: true,
+        });
+      }
+
+      if (!response.ok) {
+        toast.error(response.error ?? "No se pudo guardar el PDF.");
+        return;
+      }
+      if (response.fileName) {
+        setFileName(response.fileName);
+        setDownloadName(response.fileName.replace(/\.pdf$/i, ""));
+      }
+      toast.success(
+        response.path
+          ? `PDF guardado en ${response.path}`
+          : "PDF guardado.",
+      );
+      return;
+    }
+    if (!pdfBase64) return;
+    const finalName = desiredName.toLowerCase().endsWith(".pdf")
+      ? desiredName
+      : `${desiredName}.pdf`;
+    downloadPdf(pdfBase64, finalName);
+    toast.success("Descarga iniciada.");
+  }, [downloadName, pdfBase64]);
+
+  const openPdf = useCallback(async () => {
+    const response = await getCvAgentApi().openPdf();
+    if (response && !response.ok) {
+      toast.error(response.error ?? "No se pudo abrir el PDF.");
+    }
+  }, []);
+
+  const revealPdf = useCallback(async () => {
+    const response = await getCvAgentApi().revealPdf();
+    if (response && !response.ok) {
+      toast.error(response.error ?? "No se pudo abrir la carpeta.");
+    }
+  }, []);
+
+  return (
+    <TooltipProvider delayDuration={180}>
+      <div className="relative flex min-h-svh flex-col bg-paper text-ink">
+        <a
+          href="#job-description"
+          className="sr-only focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:z-50 focus:border focus:border-ink focus:bg-paper-2 focus:px-3 focus:py-2 focus:font-mono focus:text-xs focus:text-ink"
+        >
+          Saltar al brief
+        </a>
+        <div className="grain-overlay" aria-hidden="true" />
+
+        <TopBar
+          config={config}
+          configLoading={configLoading}
+          provider={selectedProvider}
+          model={selectedModel}
+          onProviderChange={selectProvider}
+          onModelChange={setSelectedModel}
+          onRefreshConfig={refreshConfig}
+        />
+
+        <main className="mx-auto grid min-h-0 w-full max-w-[1600px] flex-1 grid-cols-1 lg:h-[calc(100dvh-4rem)] lg:grid-cols-[minmax(360px,40%)_1fr]">
+          <BriefPanel
+            jobText={jobText}
+            onJobTextChange={setJobText}
+            onGenerate={() => void generate()}
+            onCancel={() => void cancel()}
+            samples={samples}
+            onLoadSample={(sample) => void loadSample(sample)}
+            onClear={clearJob}
+            status={status}
+            stage={stage}
+            config={config}
+            profiles={profiles}
+            profilesLoading={profilesLoading}
+            profileId={profileId}
+            onProfileChange={handleProfileChange}
+            onImportProfile={() => void importProfile()}
+            schemas={schemas}
+            schemaId={schemaId}
+            selectedSections={selectedSections}
+            includeTechLinks={includeTechLinks}
+            onSchemaChange={(nextId) => applySchemaPreset(nextId)}
+            onToggleSection={toggleSection}
+            onIncludeTechLinksChange={setIncludeTechLinks}
+            useJudge={useJudge}
+            onUseJudgeChange={setUseJudge}
+            provider={selectedProvider}
+            model={selectedModel}
+            companyName={companyName}
+            companyUrl={companyUrl}
+            onCompanyNameChange={setCompanyName}
+            onCompanyUrlChange={setCompanyUrl}
+            lang={lang}
+            onLangChange={setLang}
+            error={error}
+            atsPassed={result?.ats_passed}
+          />
+          <ProofPanel
+            pdfBytes={pdfBytes}
+            fileName={fileName}
+            downloadName={downloadName}
+            onDownloadNameChange={setDownloadName}
+            isGenerating={status === "generating"}
+            result={result}
+            onDownload={() => void download()}
+            onOpen={() => void openPdf()}
+            onReveal={() => void revealPdf()}
+          />
+        </main>
+
+        {result && (
+          <footer className="border-t border-line bg-paper-2">
+            <div className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6">
+              <ResultNotes result={result} />
+            </div>
+          </footer>
+        )}
+
+        <Toaster position="bottom-right" />
+      </div>
+    </TooltipProvider>
+  );
+}
