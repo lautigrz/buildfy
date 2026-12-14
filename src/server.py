@@ -1,4 +1,4 @@
-"""Servidor HTTP local para usar cv-agent desde el navegador."""
+"""Servidor HTTP local para usar buildfy desde el navegador."""
 
 from __future__ import annotations
 
@@ -99,7 +99,7 @@ def _send_sse(handler: BaseHTTPRequestHandler, event: str, data: Any) -> None:
 class CvAgentHandler(BaseHTTPRequestHandler):
     """Manejador HTTP para la API y archivos estáticos del frontend."""
 
-    server_version = "CvAgentHTTP/0.1"
+    server_version = "BuildfyHTTP/0.1"
 
     def log_message(self, format: str, *args: Any) -> None:
         # Mantener la consola limpia salvo errores explícitos.

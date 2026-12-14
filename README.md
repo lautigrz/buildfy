@@ -1,4 +1,4 @@
-# cv-agent
+# buildfy
 
 Generador local de CVs en **PDF de una sola página A4** optimizados para filtros **ATS**, impulsado por LLMs con **guardia anti-invención**, **múltiples esquemas de CV (IT y General / No-IT)**, **selección granular de secciones** y un **Juez ATS independiente** que evalúa la probabilidad real de pasar el filtro.
 
@@ -8,7 +8,7 @@ Generador local de CVs en **PDF de una sola página A4** optimizados para filtro
 
 ## ¿Qué resuelve?
 
-Adaptar un CV manualmente para cada aviso lleva tiempo y suele romper el formato o dejar fuera palabras clave importantes. `cv-agent` automatiza el proceso manteniendo control total sobre la veracidad y el diseño:
+Adaptar un CV manualmente para cada aviso lleva tiempo y suele romper el formato o dejar fuera palabras clave importantes. `buildfy` automatiza el proceso manteniendo control total sobre la veracidad y el diseño:
 
 - **Múltiples perfiles y esquemas:** usá el mismo perfil (o varios JSON en `data/profiles/`) para postularte tanto a puestos **IT** (con proyectos, stack técnico y links a GitHub/Portfolio) como a puestos **fuera de IT** (*General / Primer empleo*: comercio, logística, reposición, atención al cliente, administración), ocultando secciones irrelevantes y adaptando títulos y tono.
 - **Secciones activables a medida:** elegí qué secciones incluir en cada generación (`Resumen`, `Experiencia`, `Proyectos`, `Habilidades`, `Educación`, `Certificaciones / Cursos`, `Idiomas`, `Referencias`) y si mostrar links técnicos.
@@ -75,7 +75,7 @@ flowchart LR
 ## Estructura del proyecto
 
 ```text
-cv-agent/
+buildfy/
 ├── data/
 │   ├── profile.json                  # perfil IT por defecto
 │   └── profiles/                     # perfiles adicionales (ej. general.json)
