@@ -1,48 +1,133 @@
-import { Check, Loader2, X } from "lucide-react";
+import { Check, Loader2, X, Zap } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
-import type { RunStage, RunStatus } from "@/types/run";
+import type {
+  RunStage,
+  RunStatus,
+  StageHistory,
+  StepStatus,
+} from "@/types/run";
 
 interface GenerationStatusProps {
   status: RunStatus;
   stage: RunStage;
+  stageHistory?: StageHistory;
+  stageMessage?: string | null;
   modelLabel: string;
+  hasCompany?: boolean;
+  useJudge?: boolean;
   atsPassed?: boolean;
 }
 
-const STAGES = [
-  { id: "loading", label: "Perfil" },
+type PipelineStageId = Exclude<RunStage, "idle" | "done">;
+
+const STAGE_CATALOG: readonly {
+  id: PipelineStageId;
+  label: string;
+  core?: boolean;
+}[] = [
+  { id: "loading", label: "Perfil", core: true },
+  { id: "analyzing", label: "Análisis" },
+  { id: "matching", label: "Encaje" },
   { id: "company", label: "Empresa" },
-  { id: "llm", label: "Modelo" },
-  { id: "rendering", label: "PDF" },
-  { id: "ats", label: "ATS" },
+  { id: "llm", label: "Modelo", core: true },
+  { id: "rendering", label: "PDF", core: true },
+  { id: "ats", label: "ATS", core: true },
+  { id: "auditing", label: "Auditoría" },
   { id: "judge", label: "Juez" },
-] as const;
+];
+
+function formatDuration(ms?: number): string | null {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return null;
+  if (ms < 100) return "<0.1s";
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
+  const minutes = Math.floor(ms / 60000);
+  const seconds = Math.round((ms % 60000) / 1000);
+  return `${minutes}m ${seconds}s`;
+}
+
+function resolveStepStatus(
+  stepId: PipelineStageId,
+  index: number,
+  activeIndex: number,
+  runStatus: RunStatus,
+  runStage: RunStage,
+  stageHistory: StageHistory,
+): StepStatus {
+  const entry = stageHistory[stepId];
+  if (entry) {
+    if (runStatus === "error" && entry.status === "active") {
+      return "error";
+    }
+    if (
+      (runStatus === "success" || runStage === "done") &&
+      entry.status === "active"
+    ) {
+      return entry.cached ? "cached" : "completed";
+    }
+    return entry.status;
+  }
+
+  if (runStatus === "success" || runStage === "done") {
+    return "completed";
+  }
+  if (activeIndex >= 0 && index < activeIndex) {
+    return "completed";
+  }
+  if (index === activeIndex) {
+    return runStatus === "error" ? "error" : "active";
+  }
+  return "pending";
+}
 
 export function GenerationStatus({
   status,
   stage,
+  stageHistory = {},
+  stageMessage,
   modelLabel,
+  hasCompany = false,
+  useJudge = false,
   atsPassed,
 }: GenerationStatusProps) {
   if (status === "idle") return null;
 
+  const visibleStages = STAGE_CATALOG.filter((item) => {
+    if (item.core) return true;
+    if (item.id === "company" && hasCompany) return true;
+    if (item.id === "judge" && useJudge) return true;
+    return Boolean(stageHistory[item.id]) || stage === item.id;
+  });
+
   const activeIndex =
     status === "success" || stage === "done"
-      ? STAGES.length
-      : STAGES.findIndex((item) => item.id === stage);
+      ? visibleStages.length
+      : visibleStages.findIndex((item) => item.id === stage);
 
   const progress =
     status === "success" || stage === "done"
       ? 100
-      : ((Math.max(activeIndex, 0) + 1) / STAGES.length) * 100;
+      : status === "error"
+        ? Math.max(8, (Math.max(activeIndex, 0) / visibleStages.length) * 100)
+        : Math.min(
+            96,
+            Math.max(
+              8,
+              ((Math.max(activeIndex, 0) + 0.5) / visibleStages.length) * 100,
+            ),
+          );
 
   const currentStage =
-    activeIndex >= 0 && activeIndex < STAGES.length
-      ? STAGES[activeIndex]
+    activeIndex >= 0 && activeIndex < visibleStages.length
+      ? visibleStages[activeIndex]
       : null;
+
+  const activeMessage =
+    stageMessage?.trim() ||
+    (currentStage ? stageHistory[currentStage.id]?.message?.trim() : undefined) ||
+    null;
 
   const stateBadge =
     status === "generating"
@@ -67,7 +152,8 @@ export function GenerationStatus({
           }
         : {
             label: "Interrumpido",
-            className: "border-destructive/25 bg-destructive-soft text-destructive",
+            className:
+              "border-destructive/25 bg-destructive-soft text-destructive",
           };
 
   return (
@@ -91,39 +177,86 @@ export function GenerationStatus({
 
       <Progress
         value={progress}
-        className="mt-2 h-1.5 rounded-full bg-border [&_[data-slot=progress-indicator]]:bg-primary [&_[data-slot=progress-indicator]]:transition-transform [&_[data-slot=progress-indicator]]:duration-300"
+        aria-label="Progreso del pipeline"
+        className={cn(
+          "mt-2 h-1.5 rounded-full bg-border [&_[data-slot=progress-indicator]]:transition-transform [&_[data-slot=progress-indicator]]:duration-300 [&_[data-slot=progress-indicator]]:ease-out",
+          status === "error"
+            ? "[&_[data-slot=progress-indicator]]:bg-destructive"
+            : "[&_[data-slot=progress-indicator]]:bg-primary",
+        )}
       />
 
-      <ol className="mt-2.5 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-        {STAGES.map((item, index) => {
-          const complete = status === "success" || index < activeIndex;
-          const active = index === activeIndex && status !== "success";
-          const failed = active && status === "error";
+      {status === "generating" && activeMessage && (
+        <p className="mt-1.5 truncate text-[11px] text-muted-foreground">
+          {activeMessage}
+        </p>
+      )}
+
+      <ol className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+        {visibleStages.map((item, index) => {
+          const stepStatus = resolveStepStatus(
+            item.id,
+            index,
+            activeIndex,
+            status,
+            stage,
+            stageHistory,
+          );
+          const entry = stageHistory[item.id];
+          const duration =
+            stepStatus === "completed" || stepStatus === "cached"
+              ? formatDuration(entry?.durationMs)
+              : null;
 
           return (
             <li
               key={item.id}
-              aria-current={active ? "step" : undefined}
+              aria-current={stepStatus === "active" ? "step" : undefined}
               className={cn(
-                "flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] transition-colors duration-150",
-                active && status === "generating" && "bg-card font-medium text-foreground shadow-2xs ring-1 ring-border",
-                complete && "text-foreground",
-                failed && "bg-destructive-soft font-medium text-destructive",
-                !complete && !active && "text-muted-foreground",
+                "flex min-w-0 items-center justify-between gap-1.5 rounded-md px-2 py-1 text-[11px] transition-colors duration-150",
+                stepStatus === "active" &&
+                  "bg-card font-medium text-foreground shadow-2xs ring-1 ring-primary/25",
+                stepStatus === "completed" && "text-foreground",
+                stepStatus === "cached" && "bg-card/70 text-foreground",
+                stepStatus === "error" &&
+                  "bg-destructive-soft font-medium text-destructive ring-1 ring-destructive/20",
+                stepStatus === "pending" && "text-muted-foreground",
               )}
             >
-              <span className="flex size-3.5 shrink-0 items-center justify-center">
-                {complete ? (
-                  <Check className="size-3 text-success" />
-                ) : active && status === "generating" ? (
-                  <Loader2 className="size-3 animate-spin text-foreground" />
-                ) : failed ? (
-                  <X className="size-3 text-destructive" />
-                ) : (
-                  <span className="size-1.5 rounded-full bg-input" />
-                )}
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="relative flex size-3.5 shrink-0 items-center justify-center">
+                  {stepStatus === "completed" ? (
+                    <Check className="size-3 text-success" />
+                  ) : stepStatus === "cached" ? (
+                    <Zap className="size-3 text-muted-foreground" />
+                  ) : stepStatus === "active" ? (
+                    <>
+                      <span className="absolute inset-0 animate-pulse rounded-full bg-primary/15" />
+                      <Loader2 className="relative size-3 animate-spin text-foreground" />
+                    </>
+                  ) : stepStatus === "error" ? (
+                    <X className="size-3 text-destructive" />
+                  ) : (
+                    <span className="size-2 rounded-full border border-input bg-background" />
+                  )}
+                </span>
+                <span className="truncate">{item.label}</span>
               </span>
-              <span className="truncate">{item.label}</span>
+
+              {(stepStatus === "cached" || duration) && (
+                <span className="flex shrink-0 items-center gap-1">
+                  {stepStatus === "cached" && (
+                    <span className="rounded bg-muted px-1 py-px font-mono text-[9px] font-medium text-muted-foreground ring-1 ring-border">
+                      caché
+                    </span>
+                  )}
+                  {duration && (
+                    <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                      {duration}
+                    </span>
+                  )}
+                </span>
+              )}
             </li>
           );
         })}

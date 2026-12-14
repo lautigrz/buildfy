@@ -1,3 +1,5 @@
+import type { RunStage, StepStatus } from "@/types/run";
+
 export interface AtsCheck {
   name: string;
   passed: boolean;
@@ -192,8 +194,11 @@ export interface GenerateResponse {
 }
 
 export interface ProgressEvent {
-  stage: "loading" | "company" | "llm" | "rendering" | "ats" | "judge" | "done";
-  message: string;
+  stage: RunStage;
+  message?: string;
+  cached?: boolean;
+  duration_ms?: number;
+  status?: StepStatus;
 }
 
 export type ExpectedFit = "alto" | "medio" | "bajo";

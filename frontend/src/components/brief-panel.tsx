@@ -44,7 +44,7 @@ import type {
   ProfileSummary,
   SampleJob,
 } from "@/types/cv-agent";
-import type { RunStage, RunStatus } from "@/types/run";
+import type { RunStage, RunStatus, StageHistory } from "@/types/run";
 
 interface BriefPanelProps {
   jobText: string;
@@ -56,6 +56,8 @@ interface BriefPanelProps {
   onClear: () => void;
   status: RunStatus;
   stage: RunStage;
+  stageHistory: StageHistory;
+  stageMessage: string | null;
   config: ConfigResponse | null;
   profiles: ProfileSummary[];
   profilesLoading: boolean;
@@ -93,6 +95,8 @@ export function BriefPanel({
   onClear,
   status,
   stage,
+  stageHistory,
+  stageMessage,
   config,
   profiles,
   profilesLoading,
@@ -585,7 +589,11 @@ export function BriefPanel({
         <GenerationStatus
           status={status}
           stage={stage}
+          stageHistory={stageHistory}
+          stageMessage={stageMessage}
           modelLabel={modelLabel}
+          hasCompany={Boolean(companyName.trim() || companyUrl.trim())}
+          useJudge={useJudge}
           atsPassed={atsPassed}
         />
       </div>
