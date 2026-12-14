@@ -38,6 +38,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="buildfy",
         description="Genera un CV optimizado para ATS a partir de un perfil y un puesto.",
+        epilog=(
+            "Subcomando de migración: `python -m src.main profile-upgrade <archivo>` "
+            "actualiza perfiles v1 a v2."
+        ),
     )
     parser.add_argument(
         "--job",
@@ -313,9 +317,15 @@ def _print_result(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    args_list = list(sys.argv[1:] if argv is None else argv)
+    if args_list and args_list[0] == "profile-upgrade":
+        from src.profile_upgrade import main as profile_upgrade_main
+
+        return profile_upgrade_main(args_list[1:])
+
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         load_dotenv_if_present(PROJECT_ROOT / ".env")
-    args = _build_parser().parse_args(argv)
+    args = _build_parser().parse_args(args_list)
 
     try:
         _emit_progress(args.progress, "loading", "Leyendo perfil y descripción")

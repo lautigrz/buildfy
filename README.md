@@ -201,6 +201,29 @@ Flags principales: `--job`, `--out`, `--profile`, `--schema {it,general}`, `--se
 
 Códigos de salida: `0` = ATS técnico pass, `1` = PDF generado con observaciones ATS, `2` = error de pipeline.
 
+### 4. Perfiles v2 y migración (`profile-upgrade`)
+
+`buildfy` mantiene compatibilidad con perfiles **v1**, pero recomienda el formato **`Profile` v2** (`"schema_version": 2`, ver plantilla en `data/profile.example.json`), que incorpora:
+
+- **IDs estables** (`exp_*`, `resp_*`, `ach_*`, `proj_*`, `skill_*`, `edu_*`, `cert_*`, `lang_*`) para trazar cada afirmación del perfil.
+- **Separación explícita de `responsibilities` y `achievements`** dentro de cada experiencia laboral (con soporte para `metrics`).
+- **`skill_entries` estructuradas** con `category`, `concept`, `synonyms`, `proficiency` (`"proven"`, `"basic"` o `"unspecified"`) y `evidence_ids` que referencian evidencias reales del perfil.
+
+Para migrar un perfil v1 existente a v2:
+
+```powershell
+# Guardar el perfil migrado en un archivo nuevo
+python -m src.main profile-upgrade data/profile.json --out data/profile.v2.json
+
+# Actualizar el archivo existente en el lugar
+python -m src.main profile-upgrade data/profile.json --in-place
+
+# Validar sin modificar si el archivo ya está en v2 canónico (0 = al día, 1 = requiere migración)
+python -m src.main profile-upgrade data/profile.json --check
+```
+
+Si no pasás `--out`, `--in-place` ni `--check`, imprime el JSON v2 por `stdout` y el resumen en `stderr`.
+
 ---
 
 ## Tests y verificaciones
