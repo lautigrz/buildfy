@@ -9,6 +9,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { getCvAgentApi } from "@/lib/browser-api";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { base64ToBytes, downloadPdf } from "@/lib/pdf";
+import { cn } from "@/lib/utils";
 import type {
   ConfigResponse,
   CvLanguageOption,
@@ -514,14 +515,18 @@ export default function App() {
 
   return (
     <TooltipProvider delayDuration={180}>
-      <div className="relative flex min-h-svh flex-col bg-paper text-ink">
+      <div
+        className={cn(
+          "relative flex min-h-svh flex-col bg-background text-foreground",
+          !result && "lg:h-dvh lg:overflow-hidden",
+        )}
+      >
         <a
           href="#job-description"
-          className="sr-only focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:z-50 focus:border focus:border-ink focus:bg-paper-2 focus:px-3 focus:py-2 focus:font-mono focus:text-xs focus:text-ink"
+          className="sr-only focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:z-50 focus:rounded-md focus:border focus:border-border focus:bg-card focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-foreground focus:shadow-md"
         >
-          Saltar al brief
+          Saltar a la descripción del puesto
         </a>
-        <div className="grain-overlay" aria-hidden="true" />
 
         <TopBar
           config={config}
@@ -533,7 +538,7 @@ export default function App() {
           onRefreshConfig={refreshConfig}
         />
 
-        <main className="mx-auto grid min-h-0 w-full max-w-[1600px] flex-1 grid-cols-1 lg:h-[calc(100dvh-4rem)] lg:grid-cols-[minmax(360px,40%)_1fr]">
+        <main className="mx-auto grid min-h-0 w-full max-w-[1600px] flex-1 grid-cols-1 lg:h-[calc(100dvh-3.5rem)] lg:grid-cols-[minmax(400px,44%)_1fr] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
           <BriefPanel
             jobText={jobText}
             onJobTextChange={setJobText}
@@ -584,7 +589,7 @@ export default function App() {
         </main>
 
         {result && (
-          <footer className="border-t border-line bg-paper-2">
+          <footer className="border-t border-border bg-card">
             <div className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6">
               <ResultNotes result={result} />
             </div>
