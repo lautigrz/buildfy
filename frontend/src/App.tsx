@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { BriefPanel } from "@/components/brief-panel";
@@ -21,7 +21,129 @@ import type {
   ProgressEvent,
   SampleJob,
 } from "@/types/cv-agent";
-import type { RunStage, RunStatus } from "@/types/run";
+import type {
+  RunStage,
+  RunStatus,
+  StageHistory,
+  StepStatus,
+} from "@/types/run";
+
+function applyProgressEvent(
+  prev: StageHistory,
+  event: ProgressEvent,
+  now = Date.now(),
+): StageHistory {
+  const next: StageHistory = { ...prev };
+  const target = event.stage;
+
+  for (const key of Object.keys(next) as RunStage[]) {
+    if (key === target) continue;
+    const entry = next[key];
+    if (entry && entry.status === "active") {
+      const durationMs =
+        entry.durationMs ??
+        (entry.startedAt !== undefined
+          ? Math.max(0, now - entry.startedAt)
+          : undefined);
+      next[key] = {
+        ...entry,
+        status: entry.cached ? "cached" : "completed",
+        endedAt: now,
+        durationMs,
+      };
+    }
+  }
+
+  if (target === "idle" || target === "done") {
+    return next;
+  }
+
+  const existing = next[target];
+  const startedAt = existing?.startedAt ?? now;
+  const isCached = Boolean(
+    event.cached ?? existing?.cached ?? event.status === "cached",
+  );
+  const isTerminal =
+    event.status === "completed" ||
+    event.status === "cached" ||
+    event.status === "error" ||
+    isCached;
+
+  const resolvedStatus: StepStatus =
+    event.status === "error"
+      ? "error"
+      : isCached
+        ? "cached"
+        : event.status === "completed"
+          ? "completed"
+          : (event.status ?? "active");
+
+  next[target] = {
+    status: resolvedStatus,
+    startedAt,
+    endedAt: isTerminal ? now : existing?.endedAt,
+    durationMs:
+      event.duration_ms ??
+      existing?.durationMs ??
+      (isTerminal ? Math.max(0, now - startedAt) : undefined),
+    cached: isCached || undefined,
+    message: event.message ?? existing?.message,
+  };
+
+  return next;
+}
+
+function finalizeStageHistory(
+  prev: StageHistory,
+  outcome: "success" | "error",
+  activeStage: RunStage,
+  now = Date.now(),
+): StageHistory {
+  const next: StageHistory = { ...prev };
+  let hadActive = false;
+
+  for (const key of Object.keys(next) as RunStage[]) {
+    const entry = next[key];
+    if (!entry || entry.status !== "active") continue;
+    hadActive = true;
+    next[key] = {
+      ...entry,
+      status:
+        outcome === "error"
+          ? "error"
+          : entry.cached
+            ? "cached"
+            : "completed",
+      endedAt: now,
+      durationMs:
+        entry.durationMs ??
+        (entry.startedAt !== undefined
+          ? Math.max(0, now - entry.startedAt)
+          : undefined),
+    };
+  }
+
+  const hasError = Object.values(next).some((entry) => entry?.status === "error");
+  if (
+    outcome === "error" &&
+    !hadActive &&
+    !hasError &&
+    activeStage !== "idle" &&
+    activeStage !== "done"
+  ) {
+    const existing = next[activeStage];
+    const startedAt = existing?.startedAt ?? now;
+    next[activeStage] = {
+      ...existing,
+      status: "error",
+      startedAt,
+      endedAt: now,
+      durationMs: existing?.durationMs ?? Math.max(0, now - startedAt),
+    };
+  }
+
+  return next;
+}
 
 const FALLBACK_SECTIONS: { key: CvSectionKey; label: string }[] = [
   { key: "summary", label: "Resumen / Perfil" },
@@ -92,6 +214,9 @@ export default function App() {
   const [useJudge, setUseJudge] = useState<boolean>(true);
   const [status, setStatus] = useState<RunStatus>("idle");
   const [stage, setStage] = useState<RunStage>("idle");
+  const [stageHistory, setStageHistory] = useState<StageHistory>({});
+  const [stageMessage, setStageMessage] = useState<string | null>(null);
+  const stageRef = useRef<RunStage>("idle");
   const [config, setConfig] = useState<ConfigResponse | null>(null);
   const [configLoading, setConfigLoading] = useState(true);
   const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
@@ -280,7 +405,10 @@ export default function App() {
     const api = getCvAgentApi();
     if (!api) return;
     return api.onProgress((event: ProgressEvent) => {
+      stageRef.current = event.stage;
       setStage(event.stage);
+      setStageMessage(event.message ?? null);
+      setStageHistory((prev) => applyProgressEvent(prev, event));
     });
   }, []);
 
@@ -311,7 +439,12 @@ export default function App() {
     }
 
     setStatus("generating");
+    stageRef.current = "loading";
     setStage("loading");
+    setStageMessage(null);
+    setStageHistory({
+      loading: { status: "active", startedAt: Date.now() },
+    });
     setError(null);
     setResult(null);
     setPdfBase64(null);
@@ -335,7 +468,10 @@ export default function App() {
 
       if (response.canceled) {
         setStatus("idle");
+        stageRef.current = "idle";
         setStage("idle");
+        setStageMessage(null);
+        setStageHistory({});
         toast.info("Generación cancelada.");
         return;
       }
@@ -344,6 +480,9 @@ export default function App() {
         const message =
           response.error ?? "El pipeline no pudo producir un PDF.";
         setStatus("error");
+        setStageHistory((prev) =>
+          finalizeStageHistory(prev, "error", stageRef.current),
+        );
         setError(message);
         toast.error("No se pudo generar el PDF.");
         return;
@@ -358,7 +497,12 @@ export default function App() {
       setDownloadName(suggested);
       setResult(response.result ?? null);
       setStatus("success");
+      stageRef.current = "done";
       setStage("done");
+      setStageMessage(null);
+      setStageHistory((prev) =>
+        finalizeStageHistory(prev, "success", stageRef.current),
+      );
 
       if (response.result?.ats_passed === false) {
         toast.warning("PDF generado. El ATS marcó observaciones.");
@@ -369,6 +513,9 @@ export default function App() {
       const message =
         reason instanceof Error ? reason.message : "Error inesperado.";
       setStatus("error");
+      setStageHistory((prev) =>
+        finalizeStageHistory(prev, "error", stageRef.current),
+      );
       setError(message);
       toast.error(message);
     }
@@ -549,6 +696,8 @@ export default function App() {
             onClear={clearJob}
             status={status}
             stage={stage}
+            stageHistory={stageHistory}
+            stageMessage={stageMessage}
             config={config}
             profiles={profiles}
             profilesLoading={profilesLoading}

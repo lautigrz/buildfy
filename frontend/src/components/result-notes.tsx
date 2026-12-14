@@ -112,7 +112,7 @@ export function ResultNotes({ result }: { result: CvResult }) {
         </TabsList>
 
         <TabsContent value="summary" className="mt-3 space-y-4">
-          <Card size="sm">
+          <Card size="sm" className="animate-enter">
             <CardHeader className="border-b border-border">
               <div className="flex items-baseline justify-between gap-3">
                 <div>
@@ -268,7 +268,7 @@ export function ResultNotes({ result }: { result: CvResult }) {
           </Card>
 
           {failed.length > 0 && (
-            <div className="space-y-1.5 rounded-lg border border-destructive/25 bg-destructive-soft p-3">
+            <div className="animate-enter space-y-1.5 rounded-lg border border-destructive/25 bg-destructive-soft p-3">
               {failed.map((check) => (
                 <p
                   key={check.name}
@@ -284,7 +284,7 @@ export function ResultNotes({ result }: { result: CvResult }) {
           )}
 
           {result.company && (
-            <Card size="sm">
+            <Card size="sm" className="animate-enter">
               <CardHeader className="border-b border-border">
                 <div className="flex items-baseline justify-between gap-2">
                   <CardTitle className="text-sm">
@@ -330,7 +330,7 @@ export function ResultNotes({ result }: { result: CvResult }) {
           (judge.must_have.length > 0 || judge.nice_to_have.length > 0) ? (
             <div className="grid gap-4 lg:grid-cols-2">
               {judge.must_have.length > 0 && (
-                <Card size="sm">
+                <Card size="sm" className="animate-enter">
                   <CardHeader className="border-b border-border">
                     <CardTitle className="text-sm">
                       Requisitos excluyentes
@@ -373,7 +373,7 @@ export function ResultNotes({ result }: { result: CvResult }) {
               )}
 
               {judge.nice_to_have.length > 0 && (
-                <Card size="sm">
+                <Card size="sm" className="animate-enter">
                   <CardHeader className="border-b border-border">
                     <CardTitle className="text-sm">
                       Requisitos deseables
@@ -426,7 +426,7 @@ export function ResultNotes({ result }: { result: CvResult }) {
         </TabsContent>
 
         <TabsContent value="feedback" className="mt-3 space-y-4">
-          <Card size="sm">
+          <Card size="sm" className="animate-enter">
             <CardHeader className="border-b border-border">
               <CardTitle className="text-sm">Keywords verificadas</CardTitle>
             </CardHeader>
@@ -470,7 +470,7 @@ export function ResultNotes({ result }: { result: CvResult }) {
             </CardContent>
           </Card>
 
-          <Card size="sm">
+          <Card size="sm" className="animate-enter">
             <CardContent>
               <FeedbackNotes
                 feedback={result.feedback}

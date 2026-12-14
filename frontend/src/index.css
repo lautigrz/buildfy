@@ -220,11 +220,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-enter,
-  .animate-rise {
-    animation: fadeOnly 160ms ease both;
-  }
-
   *,
   *::before,
   *::after {
@@ -233,13 +228,23 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-}
 
-@keyframes fadeOnly {
-  from {
-    opacity: 0;
+  .animate-enter,
+  .animate-rise,
+  .animate-spin,
+  .animate-pulse,
+  .animate-ping {
+    animation: none !important;
   }
-  to {
-    opacity: 1;
+
+  .animate-enter,
+  .animate-rise,
+  .btn-press:active:not(:disabled) {
+    transform: none !important;
+  }
+
+  .btn-press,
+  [data-slot="progress-indicator"] {
+    transition: none !important;
   }
 }

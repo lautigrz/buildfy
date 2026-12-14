@@ -84,7 +84,7 @@ export function ProofPanel({
             <Badge
               variant="outline"
               className={cn(
-                "gap-1 rounded-md px-2 py-0 font-mono text-[11px] font-medium",
+                "animate-enter gap-1 rounded-md px-2 py-0 font-mono text-[11px] font-medium",
                 statusPill.className,
               )}
             >
@@ -170,20 +170,22 @@ export function ProofPanel({
 
       <div className="proof-grid relative min-h-0 flex-1 overflow-hidden">
         {pdfBytes && fileName ? (
-          <PdfViewer
-            data={pdfBytes}
-            fileName={fileName}
-            onPageCount={setPageCount}
-          />
+          <div className="animate-enter h-full w-full">
+            <PdfViewer
+              data={pdfBytes}
+              fileName={fileName}
+              onPageCount={setPageCount}
+            />
+          </div>
         ) : (
           <div className="scroll-slim flex h-full items-start justify-center overflow-auto p-4 sm:p-6">
-            <ProofPlaceholder loading={isGenerating} />
+            <ProofPlaceholder isGenerating={isGenerating} />
           </div>
         )}
       </div>
 
       {result && (
-        <div className="flex items-center justify-between gap-3 border-t border-border bg-card px-4 py-2 text-[11px] text-muted-foreground sm:px-5">
+        <div className="animate-enter flex items-center justify-between gap-3 border-t border-border bg-card px-4 py-2 text-[11px] text-muted-foreground sm:px-5">
           <span className="font-mono">PDF · A4 · Typst</span>
           <span className="font-mono tabular-nums">
             {`${result.ats_score}/100 · ${
