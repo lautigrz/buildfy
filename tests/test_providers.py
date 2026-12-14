@@ -329,7 +329,108 @@ def test_anthropic_provider_uses_tool() -> None:
     assert call["model"] == "claude-test"
     assert call["tool_choice"] == {"type": "tool", "name": "submit_cv"}
     assert call["tools"][0]["name"] == "submit_cv"
+    assert (
+        call["tools"][0]["description"]
+        == "Devuelve el objeto JSON estructurado según el schema indicado."
+    )
     assert "error previo" in call["messages"][0]["content"]
+
+
+def test_anthropic_provider_supports_custom_tool_name_and_description() -> None:
+    endpoint = FakeEndpoint(
+        SimpleNamespace(
+            content=[
+                SimpleNamespace(
+                    type="tool_use",
+                    name="submit_jd_analysis",
+                    input={"role": "Backend Engineer"},
+                )
+            ]
+        )
+    )
+    provider = AnthropicProvider(client=SimpleNamespace(messages=endpoint))
+
+    result = provider.generate(
+        system_prompt="sistema",
+        user_prompt="usuario",
+        model="claude-test",
+        schema=TailoredCV,
+        tool_name="submit_jd_analysis",
+        tool_description="Devuelve el análisis estructurado de la oferta.",
+    )
+
+    assert result == {"role": "Backend Engineer"}
+    call = endpoint.calls[0]
+    assert call["tool_choice"] == {"type": "tool", "name": "submit_jd_analysis"}
+    assert call["tools"][0]["name"] == "submit_jd_analysis"
+    assert (
+        call["tools"][0]["description"]
+        == "Devuelve el análisis estructurado de la oferta."
+    )
+
+
+def test_anthropic_provider_missing_custom_tool_mentions_tool_name() -> None:
+    endpoint = FakeEndpoint(SimpleNamespace(content=[]))
+    provider = AnthropicProvider(client=SimpleNamespace(messages=endpoint))
+
+    with pytest.raises(ProviderOutputError, match="submit_company_brief"):
+        provider.generate(
+            system_prompt="sistema",
+            user_prompt="usuario",
+            model="claude-test",
+            schema=TailoredCV,
+            tool_name="submit_company_brief",
+        )
+
+
+def test_non_anthropic_providers_accept_tool_args() -> None:
+    openai_response = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok": 1}'))]
+    )
+    gemini_provider = GeminiProvider(
+        client=SimpleNamespace(models=FakeGeminiModels(SimpleNamespace(text='{"ok": 1}')))
+    )
+    openai_clients = [
+        OpenAIProvider(
+            client=SimpleNamespace(
+                chat=SimpleNamespace(completions=FakeEndpoint(openai_response))
+            )
+        ),
+        DeepSeekProvider(
+            client=SimpleNamespace(
+                chat=SimpleNamespace(completions=FakeEndpoint(openai_response))
+            )
+        ),
+        OpenRouterProvider(
+            client=SimpleNamespace(
+                chat=SimpleNamespace(completions=FakeEndpoint(openai_response))
+            )
+        ),
+    ]
+
+    assert (
+        gemini_provider.generate(
+            system_prompt="sistema",
+            user_prompt="usuario",
+            model="gemini-test",
+            schema=TailoredCV,
+            tool_name="submit_jd",
+            tool_description="desc",
+        )
+        == {"ok": 1}
+    )
+    for provider in openai_clients:
+        assert (
+            provider.generate(
+                system_prompt="sistema",
+                user_prompt="usuario",
+                model="test-model",
+                schema=TailoredCV,
+                tool_name="submit_jd",
+                tool_description="desc",
+            )
+            == {"ok": 1}
+        )
 
 
 class FakeGeminiModels:

@@ -83,6 +83,8 @@ class LLMProvider(Protocol):
         model: str,
         schema: type[BaseModel],
         validation_error: str | None = None,
+        tool_name: str = TOOL_NAME,
+        tool_description: str | None = None,
     ) -> dict[str, Any]:
         """Devuelve el objeto JSON crudo; la validación Pydantic queda afuera."""
 
@@ -451,11 +453,14 @@ class AnthropicProvider:
         model: str,
         schema: type[BaseModel],
         validation_error: str | None = None,
+        tool_name: str = TOOL_NAME,
+        tool_description: str | None = None,
     ) -> dict[str, Any]:
         tool = {
-            "name": TOOL_NAME,
+            "name": tool_name,
             "description": (
-                "Devuelve el CV adaptado al puesto, sin inventar datos fuera del perfil."
+                tool_description
+                or "Devuelve el objeto JSON estructurado según el schema indicado."
             ),
             "input_schema": schema.model_json_schema(),
         }
@@ -467,7 +472,7 @@ class AnthropicProvider:
                     temperature=0,
                     system=system_prompt,
                     tools=[tool],
-                    tool_choice={"type": "tool", "name": TOOL_NAME},
+                    tool_choice={"type": "tool", "name": tool_name},
                     messages=[
                         {
                             "role": "user",
@@ -490,11 +495,13 @@ class AnthropicProvider:
             None,
         )
         if block is None:
-            raise ProviderOutputError("El modelo no devolvió la herramienta submit_cv.")
+            raise ProviderOutputError(
+                f"El modelo no devolvió la herramienta {tool_name}."
+            )
         payload = getattr(block, "input", None)
         if not isinstance(payload, dict):
             raise ProviderOutputError(
-                "La herramienta submit_cv no devolvió un objeto JSON."
+                f"La herramienta {tool_name} no devolvió un objeto JSON."
             )
         return payload
 
@@ -513,7 +520,10 @@ class GeminiProvider:
         model: str,
         schema: type[BaseModel],
         validation_error: str | None = None,
+        tool_name: str = TOOL_NAME,
+        tool_description: str | None = None,
     ) -> dict[str, Any]:
+        del tool_name, tool_description
         from google.genai import types
 
         config_kwargs: dict[str, Any] = {
@@ -643,7 +653,10 @@ class OpenAIProvider:
         model: str,
         schema: type[BaseModel],
         validation_error: str | None = None,
+        tool_name: str = TOOL_NAME,
+        tool_description: str | None = None,
     ) -> dict[str, Any]:
+        del tool_name, tool_description
         messages = _openai_messages(
             system_prompt, user_prompt, schema, validation_error
         )
@@ -669,7 +682,10 @@ class DeepSeekProvider:
         model: str,
         schema: type[BaseModel],
         validation_error: str | None = None,
+        tool_name: str = TOOL_NAME,
+        tool_description: str | None = None,
     ) -> dict[str, Any]:
+        del tool_name, tool_description
         messages = _openai_messages(
             system_prompt, user_prompt, schema, validation_error
         )
@@ -697,7 +713,10 @@ class OpenRouterProvider:
         model: str,
         schema: type[BaseModel],
         validation_error: str | None = None,
+        tool_name: str = TOOL_NAME,
+        tool_description: str | None = None,
     ) -> dict[str, Any]:
+        del tool_name, tool_description
         messages = _openai_messages(
             system_prompt, user_prompt, schema, validation_error
         )
