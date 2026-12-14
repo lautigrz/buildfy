@@ -8,11 +8,13 @@ import subprocess
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
 
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
-from src.cv_schemas import SECTION_KEYS, ResolvedSchema
+from src.cv_schemas import SCHEMA_PRESETS, SECTION_KEYS, ResolvedSchema
 from src.feedback import build_feedback
 from src.schema import Personal, Profile, TailoredCV
 
@@ -49,6 +51,9 @@ class Check:
     name: str
     passed: bool
     detail: str = ""
+
+
+AtsCheck = Check
 
 
 CHECK_WEIGHTS = {
@@ -302,6 +307,366 @@ def _check_keywords(text: str, keywords: list[str]) -> tuple[Check, list[str], l
             missing,
         )
     return Check("Keywords del puesto", True), matched, missing
+
+
+_LONG_TOKEN_THRESHOLD = 45
+_TOKEN_STRIP_CHARS = ".,;:!?()[]{}<>\"'"
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_MARKDOWN_LINK_RE = re.compile(r"^\[[^\]]+\]\([^)]+\)$")
+
+
+def _is_allowed_long_token(token: str) -> bool:
+    cleaned = token.strip(_TOKEN_STRIP_CHARS)
+    if len(cleaned) < _LONG_TOKEN_THRESHOLD:
+        return True
+    lower = cleaned.casefold()
+    if lower.startswith(("http://", "https://", "mailto:", "www.")) or "://" in lower:
+        return True
+    if _EMAIL_RE.fullmatch(cleaned):
+        return True
+    if _MARKDOWN_LINK_RE.match(token.strip(".,;:!?")) or "](" in token:
+        return True
+    if (
+        token.startswith(("**", "__", "`"))
+        and token.endswith(("**", "__", "`"))
+    ):
+        return True
+    if "-" in cleaned or "/" in cleaned:
+        parts = [part for part in re.split(r"[-/]", cleaned) if part]
+        if len(parts) >= 2 and max(len(part) for part in parts) < _LONG_TOKEN_THRESHOLD:
+            return True
+    return False
+
+
+def _check_text_health(text: str) -> AtsCheck:
+    issues: list[str] = []
+    if "\ufffd" in text:
+        issues.append("caracteres de reemplazo (\\ufffd)")
+    if any(
+        0xE000 <= ord(ch) <= 0xF8FF or unicodedata.category(ch) == "Co"
+        for ch in text
+    ):
+        issues.append("glifos Unicode de uso privado")
+    if any(
+        (ord(ch) < 32 and ch not in "\n\r\t") or ord(ch) == 0x7F
+        for ch in text
+    ):
+        issues.append("caracteres de control inválidos")
+
+    bad_tokens = [
+        token
+        for token in text.split()
+        if not _is_allowed_long_token(token)
+    ]
+    if bad_tokens:
+        sample = bad_tokens[0].strip(_TOKEN_STRIP_CHARS)
+        preview = sample[:30] + "..." if len(sample) > 30 else sample
+        issues.append(f"tokens colapsados sin espacios (ej: '{preview}')")
+
+    if issues:
+        return Check("Salud de texto y glifos", False, "; ".join(issues))
+    return Check(
+        "Salud de texto y glifos",
+        True,
+        "sin glifos corruptos ni tokens colapsados",
+    )
+
+
+def _reading_order_maps(
+    schema: ResolvedSchema | None,
+    cv: TailoredCV | None,
+) -> tuple[dict[str, int], dict[str, str]]:
+    if schema is not None:
+        ordered_keys = list(schema.sections)
+        if schema.include_availability:
+            ordered_keys.append("availability")
+    else:
+        ordered_keys = [*SECTION_KEYS, "availability"]
+
+    rank_of = {key: index for index, key in enumerate(ordered_keys)}
+    heading_to_key: dict[str, str] = {}
+
+    if schema is not None and cv is not None:
+        label_sources = [schema.labels_for(cv.lang)]
+    elif schema is not None:
+        label_sources = [schema.labels_es, schema.labels_en]
+    else:
+        label_sources = [
+            SECTION_TITLES["es"],
+            SECTION_TITLES["en"],
+            SCHEMA_PRESETS["it"].labels_es,
+            SCHEMA_PRESETS["it"].labels_en,
+            SCHEMA_PRESETS["general"].labels_es,
+            SCHEMA_PRESETS["general"].labels_en,
+        ]
+
+    for labels in label_sources:
+        for key, title in labels.items():
+            if key in rank_of:
+                heading_to_key.setdefault(_normalize(title), key)
+    return rank_of, heading_to_key
+
+
+def _line_has_interleaved_headings(line: str, known_headings: set[str]) -> bool:
+    if line in known_headings or not known_headings:
+        return False
+    headings_alt = "|".join(
+        re.escape(heading)
+        for heading in sorted(known_headings, key=len, reverse=True)
+    )
+    pattern = (
+        rf"^(?:{headings_alt})"
+        rf"(?:\s*(?:\||\t|·|-|–|\s)\s*(?:{headings_alt}))+$"
+    )
+    return re.match(pattern, line) is not None
+
+
+def _has_header_contact_signal(header_text: str) -> bool:
+    if "@" in header_text:
+        return True
+    if len(_digits(header_text)) >= 6:
+        return True
+    return any(
+        marker in header_text
+        for marker in ("linkedin", "github", "portfolio", "http://", "https://")
+    )
+
+
+def _check_reading_order(
+    text: str,
+    *,
+    schema: ResolvedSchema | None = None,
+    cv: TailoredCV | None = None,
+) -> AtsCheck:
+    lines = [_normalize(line) for line in text.splitlines() if line.strip()]
+    if not lines:
+        return Check("Orden de lectura", False, "sin texto legible para verificar el orden")
+
+    rank_of, heading_to_key = _reading_order_maps(schema, cv)
+    known_headings = set(heading_to_key)
+    found: list[tuple[int, str, str]] = []
+
+    for index, line in enumerate(lines):
+        if line in heading_to_key:
+            found.append((index, heading_to_key[line], line))
+        elif _line_has_interleaved_headings(line, known_headings):
+            return Check(
+                "Orden de lectura",
+                False,
+                f"encabezados intercalados en una misma línea: '{line}'",
+            )
+
+    if not found:
+        return Check(
+            "Orden de lectura",
+            False,
+            "no se detectaron encabezados de sección",
+        )
+
+    first_section_idx = found[0][0]
+    if first_section_idx == 0:
+        return Check(
+            "Orden de lectura",
+            False,
+            "el encabezado o contacto no precede a la primera sección",
+        )
+
+    header_text = "\n".join(lines[:first_section_idx])
+    body_text = "\n".join(lines[first_section_idx:])
+    if (
+        re.search(r"\S+@\S+\.\S+", body_text)
+        and not _has_header_contact_signal(header_text)
+    ):
+        return Check(
+            "Orden de lectura",
+            False,
+            "los datos de contacto aparecen después de las secciones",
+        )
+
+    prev_rank = -1
+    seen_keys: set[str] = set()
+    for _, key, heading in found:
+        rank = rank_of[key]
+        if key in seen_keys:
+            return Check(
+                "Orden de lectura",
+                False,
+                f"sección repetida o dividida por columnas: '{heading}'",
+            )
+        if rank < prev_rank:
+            return Check(
+                "Orden de lectura",
+                False,
+                f"sección fuera de orden secuencial: '{heading}'",
+            )
+        seen_keys.add(key)
+        prev_rank = rank
+
+    return Check(
+        "Orden de lectura",
+        True,
+        f"{len(found)} secciones en orden secuencial tras el encabezado",
+    )
+
+
+def _deref(obj: Any) -> Any:
+    return obj.get_object() if hasattr(obj, "get_object") else obj
+
+
+def _normalize_url(raw: str) -> str:
+    value = raw.strip()
+    if not value:
+        return ""
+    if "://" not in value and not value.casefold().startswith("mailto:"):
+        value = f"https://{value}"
+    parts = urlsplit(value)
+    scheme = parts.scheme.casefold()
+    if scheme == "http":
+        scheme = "https"
+    if scheme == "mailto":
+        return f"mailto:{parts.path.casefold()}"
+    netloc = parts.netloc.casefold()
+    path = parts.path.rstrip("/")
+    normalized = f"{scheme}://{netloc}{path}"
+    if parts.query:
+        normalized += f"?{parts.query}"
+    if parts.fragment:
+        normalized += f"#{parts.fragment}"
+    return normalized
+
+
+def _extract_pdf_uris(pdf_path: Path) -> set[str]:
+    reader = _read_with_pypdf(pdf_path)
+    uris: set[str] = set()
+    for page in reader.pages:
+        annots = _deref(page.get("/Annots")) or []
+        if not isinstance(annots, list):
+            continue
+        for annot in annots:
+            obj = _deref(annot)
+            if not isinstance(obj, dict):
+                continue
+            action = _deref(obj.get("/A"))
+            if isinstance(action, dict) and action.get("/URI"):
+                normalized = _normalize_url(str(action["/URI"]))
+                if normalized:
+                    uris.add(normalized)
+    return uris
+
+
+def _expected_profile_urls(
+    personal: Personal,
+    cv: TailoredCV,
+    schema: ResolvedSchema | None = None,
+) -> list[tuple[str, str]]:
+    include_tech_links = True if schema is None else schema.include_tech_links
+    projects_enabled = True if schema is None else schema.has_section("projects")
+    certs_enabled = True if schema is None else schema.has_section("certifications")
+
+    expected: list[tuple[str, str]] = []
+    if personal.linkedin and personal.linkedin.strip():
+        expected.append(("LinkedIn", personal.linkedin.strip()))
+    if include_tech_links:
+        if personal.github and personal.github.strip():
+            expected.append(("GitHub", personal.github.strip()))
+        if personal.portfolio and personal.portfolio.strip():
+            expected.append(("Portfolio", personal.portfolio.strip()))
+    if projects_enabled:
+        for project in cv.projects:
+            if project.link and project.link.strip():
+                expected.append((f"Proyecto {project.name}", project.link.strip()))
+    if certs_enabled:
+        for cert in cv.certifications:
+            if cert.link and cert.link.strip():
+                expected.append((f"Certificación {cert.name}", cert.link.strip()))
+    return expected
+
+
+def _check_hyperlinks(
+    pdf_path: Path,
+    personal: Personal,
+    cv: TailoredCV,
+    *,
+    schema: ResolvedSchema | None = None,
+) -> AtsCheck:
+    expected = _expected_profile_urls(personal, cv, schema=schema)
+    if not expected:
+        return Check(
+            "Hipervínculos clicables",
+            True,
+            "sin URLs externas configuradas para verificar",
+        )
+
+    pdf_uris = _extract_pdf_uris(pdf_path)
+    missing = [
+        label
+        for label, url in expected
+        if _normalize_url(url) not in pdf_uris
+    ]
+    if missing:
+        return Check(
+            "Hipervínculos clicables",
+            False,
+            "faltan o no coinciden anotaciones URI para: " + ", ".join(missing),
+        )
+    return Check(
+        "Hipervínculos clicables",
+        True,
+        f"{len(expected)}/{len(expected)} enlaces verificados",
+    )
+
+
+def _count_image_xobjects(
+    resources: Any,
+    visited: set[tuple[int, int] | int],
+) -> int:
+    resources = _deref(resources)
+    if not isinstance(resources, dict):
+        return 0
+    xobjects = _deref(resources.get("/XObject"))
+    if not isinstance(xobjects, dict):
+        return 0
+
+    count = 0
+    for xobj_ref in xobjects.values():
+        key: tuple[int, int] | int = (
+            (xobj_ref.idnum, xobj_ref.generation)
+            if hasattr(xobj_ref, "idnum") and hasattr(xobj_ref, "generation")
+            else id(_deref(xobj_ref))
+        )
+        if key in visited:
+            continue
+        visited.add(key)
+
+        xobj = _deref(xobj_ref)
+        if not isinstance(xobj, dict):
+            continue
+        subtype = str(xobj.get("/Subtype", ""))
+        if subtype == "/Image":
+            count += 1
+        elif subtype == "/Form":
+            count += _count_image_xobjects(xobj.get("/Resources"), visited)
+    return count
+
+
+def _check_no_graphics(pdf_path: Path) -> AtsCheck:
+    reader = _read_with_pypdf(pdf_path)
+    visited: set[tuple[int, int] | int] = set()
+    image_count = sum(
+        _count_image_xobjects(page.get("/Resources"), visited)
+        for page in reader.pages
+    )
+    if image_count > 0:
+        return Check(
+            "Sin dependencia gráfica",
+            False,
+            f"se detectaron {image_count} imagen(es) raster embebida(s)",
+        )
+    return Check(
+        "Sin dependencia gráfica",
+        True,
+        "sin imágenes raster embebidas",
+    )
 
 
 STRUCTURE_WEIGHTS = {
@@ -561,6 +926,10 @@ def verify_ats(
     checks.append(_check_sections(text, cv, schema=schema))
     keyword_check, matched, missing = _check_keywords(text, cv.ats_keywords_matched)
     checks.append(keyword_check)
+    checks.append(_check_text_health(text))
+    checks.append(_check_reading_order(text, schema=schema, cv=cv))
+    checks.append(_check_hyperlinks(pdf_path, personal, cv, schema=schema))
+    checks.append(_check_no_graphics(pdf_path))
     components = _score_components(
         checks,
         matched,
