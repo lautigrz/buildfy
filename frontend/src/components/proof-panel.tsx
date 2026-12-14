@@ -182,18 +182,18 @@ export function ProofPanel({
         )}
       </div>
 
-      <div className="flex items-center justify-between gap-3 border-t border-border bg-card px-4 py-2 text-[11px] text-muted-foreground sm:px-5">
-        <span className="font-mono">PDF · A4 · Typst</span>
-        <span className="font-mono tabular-nums">
-          {result
-            ? `${result.ats_score}/100 · ${
-                result.ats_passed
-                  ? "Verificado por ATS"
-                  : "Revisar observaciones"
-              }`
-            : "Ejecución local"}
-        </span>
-      </div>
+      {result && (
+        <div className="flex items-center justify-between gap-3 border-t border-border bg-card px-4 py-2 text-[11px] text-muted-foreground sm:px-5">
+          <span className="font-mono">PDF · A4 · Typst</span>
+          <span className="font-mono tabular-nums">
+            {`${result.ats_score}/100 · ${
+              result.ats_passed
+                ? "Verificado por ATS"
+                : "Revisar observaciones"
+            }`}
+          </span>
+        </div>
+      )}
     </section>
   );
 }

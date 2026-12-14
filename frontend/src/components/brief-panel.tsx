@@ -143,7 +143,7 @@ export function BriefPanel({
       aria-label="Configuración y oferta laboral"
     >
       {/* Compact quick-settings bar: always visible above the fold */}
-      <div className="border-b border-border px-4 py-3 sm:px-5">
+      <div className="shrink-0 border-b border-border px-4 py-3 sm:px-5">
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1.4fr_1fr_0.85fr]">
           <div className="min-w-0">
             <label
@@ -250,7 +250,7 @@ export function BriefPanel({
       </div>
 
       {/* Main flexible workspace: job description fills available space with zero outer scroll */}
-      <div className="flex min-h-0 flex-1 flex-col px-4 pt-3.5 pb-3 sm:px-5">
+      <div className="scroll-slim flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-3.5 pb-3 sm:px-5">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <label
             htmlFor="job-description"
@@ -364,7 +364,10 @@ export function BriefPanel({
           onChange={(event) => onJobTextChange(event.target.value)}
           placeholder="Pegá acá la descripción completa del puesto (requisitos, responsabilidades, tecnologías)…"
           spellCheck={false}
-          className="scroll-slim min-h-[160px] flex-1 resize-none overflow-y-auto rounded-lg border border-input bg-background px-3.5 py-3 text-sm leading-relaxed text-foreground shadow-none placeholder:text-muted-foreground/75 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/12 [field-sizing:fixed]"
+          className={cn(
+            "scroll-slim resize-none overflow-y-auto rounded-lg border border-input bg-background px-3.5 py-3 text-sm leading-relaxed text-foreground shadow-none placeholder:text-muted-foreground/75 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/12 [field-sizing:fixed]",
+            advancedOpen ? "h-[96px] shrink-0" : "min-h-[160px] flex-1",
+          )}
         />
 
         <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
@@ -405,7 +408,7 @@ export function BriefPanel({
             </button>
           </CollapsibleTrigger>
 
-          <CollapsibleContent className="scroll-slim mt-2 max-h-72 space-y-3 overflow-y-auto rounded-lg border border-border bg-background p-3">
+          <CollapsibleContent className="mt-2 shrink-0 space-y-3 rounded-lg border border-border bg-background p-3">
             <div>
               <div className="mb-1.5 flex items-center justify-between">
                 <span className="text-xs font-medium text-foreground">
@@ -517,7 +520,7 @@ export function BriefPanel({
       </div>
 
       {/* Sticky action & progress footer: always visible without scrolling */}
-      <div className="border-t border-border bg-card px-4 py-3 sm:px-5">
+      <div className="shrink-0 border-t border-border bg-card px-4 py-3 sm:px-5">
         <div className="flex items-center gap-2">
           <Button
             type="button"
@@ -552,13 +555,6 @@ export function BriefPanel({
               Cancelar
             </Button>
           )}
-        </div>
-
-        <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-          <span className="truncate font-mono">
-            {config?.ok ? modelLabel : "Configurá una API key para generar"}
-          </span>
-          <span className="shrink-0">100% local</span>
         </div>
 
         {error && (

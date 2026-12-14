@@ -29,14 +29,9 @@ export function TopBar({
           <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
             <FileCheck2 className="size-4" aria-hidden="true" />
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-base font-semibold tracking-tight text-foreground">
-              buildfy
-            </span>
-            <span className="hidden text-xs text-muted-foreground sm:inline">
-              Generador ATS
-            </span>
-          </div>
+          <span className="text-base font-semibold tracking-tight text-foreground">
+            buildfy
+          </span>
         </div>
 
         <ModelBadge
