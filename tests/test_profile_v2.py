@@ -67,10 +67,11 @@ def test_data_profile_example_if_present_loads_and_normalizes() -> None:
         pytest.skip("data/profile.example.json not present")
 
     loaded = Profile.model_validate_json(example_path.read_text(encoding="utf-8"))
-    assert loaded.schema_version == 1
+    assert loaded.schema_version == 2
+    assert loaded.skill_entries
     normalized = normalize_profile(loaded)
-    assert normalized.profile.schema_version == 2
-    assert normalized.profile.skill_entries
+    assert normalized.profile == loaded
+    assert upgrade_profile_to_v2(loaded) == loaded
 
 
 def test_v2_profile_with_explicit_ids_and_evidence_roundtrips() -> None:

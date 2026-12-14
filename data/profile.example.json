@@ -1,4 +1,6 @@
 {
+  "schema_version": 2,
+  "default_schema": "it",
   "personal": {
     "name": "Lucía Fernández",
     "email": "lucia.fernandez@example.com",
@@ -7,22 +9,65 @@
     "linkedin": "https://www.linkedin.com/in/luciafernandez",
     "github": "https://github.com/luciafernandez"
   },
-  "summary_base": "Backend engineer with 7 years of experience building Python services.",
+  "summary_base": "Backend engineer with 7 years of experience building Python services, distributed APIs, and cloud infrastructure on AWS.",
   "experience": [
     {
+      "id": "exp_nimbus",
       "company": "Nimbus Labs",
       "title": "Senior Backend Engineer",
       "start": "2022-03",
-      "end": null,
       "location": "Buenos Aires, Argentina (Remote)",
       "achievements": [
         {
-          "text": "Reduje la latencia p95 un 38% migrando un monolito a microservicios.",
-          "tags": ["Python", "FastAPI", "PostgreSQL", "Redis", "AWS", "Docker"]
+          "id": "ach_nimbus_latency",
+          "text": "Reduje la latencia p95 un 38% migrando un monolito a microservicios con FastAPI y Redis.",
+          "tags": [
+            "Python",
+            "FastAPI",
+            "PostgreSQL",
+            "Redis",
+            "AWS",
+            "Docker"
+          ],
+          "metrics": [
+            "38% p95 latency reduction"
+          ]
+        },
+        {
+          "id": "ach_nimbus_throughput",
+          "text": "Optimicé consultas críticas en PostgreSQL para sostener 2.500 req/s sin degradación.",
+          "tags": [
+            "PostgreSQL",
+            "SQL"
+          ],
+          "metrics": [
+            "2,500 req/s"
+          ]
+        }
+      ],
+      "responsibilities": [
+        {
+          "id": "resp_nimbus_api",
+          "text": "Diseño y mantenimiento de microservicios HTTP y colas asíncronas para ingesta de eventos.",
+          "tags": [
+            "Python",
+            "FastAPI",
+            "PostgreSQL",
+            "Redis"
+          ]
+        },
+        {
+          "id": "resp_nimbus_infra",
+          "text": "Operación de despliegues en contenedores sobre AWS y revisión técnica de pull requests.",
+          "tags": [
+            "AWS",
+            "Docker"
+          ]
         }
       ]
     },
     {
+      "id": "exp_acme",
       "company": "Acme Retail",
       "title": "Backend Engineer",
       "start": "2019-06",
@@ -30,12 +75,34 @@
       "location": "Buenos Aires, Argentina",
       "achievements": [
         {
-          "text": "Automaticé procesos internos con Python, Flask y PostgreSQL.",
-          "tags": ["Python", "Flask", "PostgreSQL", "Docker", "AWS"]
+          "id": "ach_acme_automation",
+          "text": "Automaticé procesos internos de conciliación con Python, Flask y PostgreSQL, ahorrando 15 horas semanales.",
+          "tags": [
+            "Python",
+            "Flask",
+            "PostgreSQL",
+            "Docker",
+            "AWS"
+          ],
+          "metrics": [
+            "15 hours/week saved"
+          ]
+        }
+      ],
+      "responsibilities": [
+        {
+          "id": "resp_acme_rest",
+          "text": "Desarrollo y evolución de APIs REST para gestión de inventario y órdenes de compra.",
+          "tags": [
+            "Python",
+            "Flask",
+            "PostgreSQL"
+          ]
         }
       ]
     },
     {
+      "id": "exp_dataforge",
       "company": "DataForge",
       "title": "Junior Software Engineer",
       "start": "2017-08",
@@ -43,32 +110,255 @@
       "location": "Córdoba, Argentina (Remote)",
       "achievements": [
         {
-          "text": "Reduje el tiempo de resolución de tickets un 25% y subí la cobertura de 41% a 78%.",
-          "tags": ["Python", "JavaScript", "MySQL", "SQL"]
+          "id": "ach_dataforge_tickets",
+          "text": "Reduje el tiempo de resolución de tickets un 25% y subí la cobertura de tests de 41% a 78%.",
+          "tags": [
+            "Python",
+            "JavaScript",
+            "MySQL",
+            "SQL"
+          ],
+          "metrics": [
+            "25% faster ticket resolution",
+            "78% test coverage"
+          ]
+        }
+      ],
+      "responsibilities": [
+        {
+          "id": "resp_dataforge_etl",
+          "text": "Mantenimiento de pipelines ETL y reportes SQL sobre MySQL para operaciones.",
+          "tags": [
+            "Python",
+            "MySQL",
+            "SQL"
+          ]
         }
       ]
     }
   ],
   "projects": [
     {
+      "id": "proj_fleetpulse",
       "name": "FleetPulse",
       "description": "Real-time fleet tracking API for small logistics companies.",
-      "technologies": ["Python", "FastAPI", "PostgreSQL", "Redis", "Docker"],
+      "technologies": [
+        "Python",
+        "FastAPI",
+        "PostgreSQL",
+        "Redis",
+        "Docker"
+      ],
       "link": "https://github.com/luciafernandez/fleetpulse",
       "highlights": [
-        "Processes telemetry from 300 vehicles with a FastAPI ingestion endpoint."
+        "Processes telemetry from 300 vehicles with a FastAPI ingestion endpoint.",
+        "Caches live vehicle positions in Redis to keep dashboard queries under 80 ms."
       ]
     }
   ],
   "skills": {
-    "languages": ["Python", "SQL", "JavaScript"],
-    "frameworks": ["FastAPI", "Django", "Flask"],
-    "cloud": ["AWS", "Docker", "CI/CD", "GitHub Actions"],
-    "databases": ["PostgreSQL", "Redis", "MySQL"],
+    "languages": [
+      "Python",
+      "SQL",
+      "JavaScript"
+    ],
+    "frameworks": [
+      "FastAPI",
+      "Django",
+      "Flask"
+    ],
+    "cloud": [
+      "AWS",
+      "Docker",
+      "CI/CD",
+      "GitHub Actions"
+    ],
+    "databases": [
+      "PostgreSQL",
+      "Redis",
+      "MySQL"
+    ],
     "tools": []
   },
+  "skill_entries": [
+    {
+      "id": "skill_python",
+      "name": "Python",
+      "category": "languages",
+      "concept": "programming-language",
+      "synonyms": [
+        "Python 3"
+      ],
+      "proficiency": "proven",
+      "evidence_ids": [
+        "ach_nimbus_latency",
+        "resp_nimbus_api",
+        "ach_acme_automation",
+        "resp_acme_rest",
+        "ach_dataforge_tickets",
+        "resp_dataforge_etl",
+        "proj_fleetpulse"
+      ]
+    },
+    {
+      "id": "skill_sql",
+      "name": "SQL",
+      "category": "languages",
+      "concept": "query-language",
+      "synonyms": [],
+      "proficiency": "proven",
+      "evidence_ids": [
+        "ach_nimbus_throughput",
+        "ach_dataforge_tickets",
+        "resp_dataforge_etl"
+      ]
+    },
+    {
+      "id": "skill_javascript",
+      "name": "JavaScript",
+      "category": "languages",
+      "concept": "programming-language",
+      "synonyms": [
+        "JS"
+      ],
+      "proficiency": "basic",
+      "evidence_ids": [
+        "ach_dataforge_tickets"
+      ]
+    },
+    {
+      "id": "skill_fastapi",
+      "name": "FastAPI",
+      "category": "frameworks",
+      "concept": "web-framework",
+      "synonyms": [],
+      "proficiency": "proven",
+      "evidence_ids": [
+        "ach_nimbus_latency",
+        "resp_nimbus_api",
+        "proj_fleetpulse"
+      ]
+    },
+    {
+      "id": "skill_django",
+      "name": "Django",
+      "category": "frameworks",
+      "concept": "web-framework",
+      "synonyms": [],
+      "proficiency": "unspecified",
+      "evidence_ids": []
+    },
+    {
+      "id": "skill_flask",
+      "name": "Flask",
+      "category": "frameworks",
+      "concept": "web-framework",
+      "synonyms": [],
+      "proficiency": "proven",
+      "evidence_ids": [
+        "ach_acme_automation",
+        "resp_acme_rest"
+      ]
+    },
+    {
+      "id": "skill_aws",
+      "name": "AWS",
+      "category": "cloud",
+      "concept": "cloud-platform",
+      "synonyms": [
+        "Amazon Web Services"
+      ],
+      "proficiency": "proven",
+      "evidence_ids": [
+        "ach_nimbus_latency",
+        "resp_nimbus_infra",
+        "ach_acme_automation",
+        "cert_aws_saa"
+      ]
+    },
+    {
+      "id": "skill_docker",
+      "name": "Docker",
+      "category": "cloud",
+      "concept": "containerization",
+      "synonyms": [
+        "Contenedores"
+      ],
+      "proficiency": "proven",
+      "evidence_ids": [
+        "ach_nimbus_latency",
+        "resp_nimbus_infra",
+        "ach_acme_automation",
+        "proj_fleetpulse"
+      ]
+    },
+    {
+      "id": "skill_cicd",
+      "name": "CI/CD",
+      "category": "cloud",
+      "concept": "delivery-automation",
+      "synonyms": [
+        "Continuous Integration"
+      ],
+      "proficiency": "unspecified",
+      "evidence_ids": []
+    },
+    {
+      "id": "skill_github_actions",
+      "name": "GitHub Actions",
+      "category": "cloud",
+      "concept": "ci-cd-platform",
+      "synonyms": [],
+      "proficiency": "unspecified",
+      "evidence_ids": []
+    },
+    {
+      "id": "skill_postgresql",
+      "name": "PostgreSQL",
+      "category": "databases",
+      "concept": "relational-database",
+      "synonyms": [
+        "Postgres"
+      ],
+      "proficiency": "proven",
+      "evidence_ids": [
+        "ach_nimbus_latency",
+        "ach_nimbus_throughput",
+        "resp_nimbus_api",
+        "ach_acme_automation",
+        "resp_acme_rest",
+        "proj_fleetpulse"
+      ]
+    },
+    {
+      "id": "skill_redis",
+      "name": "Redis",
+      "category": "databases",
+      "concept": "in-memory-cache",
+      "synonyms": [],
+      "proficiency": "proven",
+      "evidence_ids": [
+        "ach_nimbus_latency",
+        "resp_nimbus_api",
+        "proj_fleetpulse"
+      ]
+    },
+    {
+      "id": "skill_mysql",
+      "name": "MySQL",
+      "category": "databases",
+      "concept": "relational-database",
+      "synonyms": [],
+      "proficiency": "basic",
+      "evidence_ids": [
+        "ach_dataforge_tickets",
+        "resp_dataforge_etl"
+      ]
+    }
+  ],
   "education": [
     {
+      "id": "edu_utn",
       "institution": "Universidad Tecnológica Nacional",
       "degree": "BSc in Information Systems Engineering",
       "dates": "2013 - 2019",
@@ -77,13 +367,23 @@
   ],
   "certifications": [
     {
+      "id": "cert_aws_saa",
       "name": "AWS Certified Solutions Architect - Associate",
       "issuer": "Amazon Web Services",
       "date": "2023"
     }
   ],
   "languages": [
-    { "name": "Spanish", "level": "Native" },
-    { "name": "English", "level": "C1" }
-  ]
+    {
+      "id": "lang_es",
+      "name": "Spanish",
+      "level": "Native"
+    },
+    {
+      "id": "lang_en",
+      "name": "English",
+      "level": "C1"
+    }
+  ],
+  "references": []
 }
