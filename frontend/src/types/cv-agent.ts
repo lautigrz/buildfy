@@ -260,6 +260,57 @@ export interface AnalyzeResponse {
   error?: string;
 }
 
+export interface TraceabilitySource {
+  id: string;
+  kind: string;
+  text: string;
+  parent_id: string | null;
+}
+
+export type TraceabilitySection =
+  | "summary"
+  | "experience_bullet"
+  | "project_bullet"
+  | "skill_group";
+
+export interface TraceabilityEntry {
+  section: TraceabilitySection;
+  item_label: string;
+  generated_text: string;
+  source_ids: string[];
+  parent_source_id: string | null;
+  keywords_used: string[];
+  sources: TraceabilitySource[];
+}
+
+export interface TraceabilityReport {
+  entries: TraceabilityEntry[];
+  cited_source_ids: string[];
+  missing_source_ids: string[];
+  untraced_items: string[];
+}
+
+export type AuditSeverity = "critical" | "error" | "warning" | "info";
+
+export interface AuditIssue {
+  id?: string;
+  severity: AuditSeverity;
+  category?: string;
+  location?: string | null;
+  section?: string | null;
+  message: string;
+  suggestion?: string | null;
+  source_ids?: string[];
+}
+
+export interface AuditReport {
+  passed: boolean;
+  score?: number | null;
+  summary?: string | null;
+  issues: AuditIssue[];
+  recommendations?: string[];
+}
+
 export interface CvResult {
   pdf_path: string;
   json_path: string | null;
@@ -269,6 +320,8 @@ export interface CvResult {
   company?: CompanyInfo | null;
   job_analysis?: JobAnalysis | null;
   match_report?: MatchReport | null;
+  traceability?: TraceabilityReport | null;
+  audit?: AuditReport | null;
   keywords: string[];
   missing_keywords: string[];
   gaps: string[];

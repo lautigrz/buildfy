@@ -11,7 +11,8 @@ from src.pipeline.base import StageError, StageResult
 from src.pipeline.cache import StageCache
 from src.pipeline.job_analyzer import JobAnalysis
 from src.pipeline.models import StageMetrics
-from src.schema import CompanyBrief, Profile, TailoredCV
+from src.profile_normalizer import normalize_profile, upgrade_profile_to_v2
+from src.schema import CompanyBrief, Profile, TailoredBullet, TailoredCV
 from src.tailor import TailorError
 
 
@@ -101,6 +102,155 @@ def test_cli_writes_result_json(
     assert sum(component["weight"] for component in data["score_components"]) == 100
     assert data["pdf_path"].endswith(".pdf")
     assert data["checks"]
+    assert data["traceability"] is not None
+    assert data["traceability"]["entries"]
+
+
+def test_cli_result_json_includes_traceability_entries_and_sources(
+    profile: Profile,
+    job_path: Path,
+    tailored_cv: TailoredCV,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    normalized = normalize_profile(upgrade_profile_to_v2(profile))
+    v2_profile_path = tmp_path / "profile-v2.json"
+    v2_profile_path.write_text(
+        normalized.profile.model_dump_json(indent=2),
+        encoding="utf-8",
+    )
+
+    exp0 = normalized.profile.experience[0]
+    exp1 = normalized.profile.experience[1]
+    exp2 = normalized.profile.experience[2]
+    proj0 = normalized.profile.projects[0]
+    skill_ids = [s.id for s in normalized.profile.skill_entries[:3] if s.id]
+
+    assert exp0.id and exp0.achievements[0].id
+    assert exp1.id and exp1.achievements[0].id
+    assert exp2.id and exp2.achievements[0].id
+    assert proj0.id
+    assert skill_ids
+
+    traced_cv = tailored_cv.model_copy(
+        update={
+            "summary_source_ids": [exp0.id, exp0.achievements[0].id],
+            "experience": [
+                tailored_cv.experience[0].model_copy(
+                    update={
+                        "source_experience_id": exp0.id,
+                        "bullets": [
+                            TailoredBullet(
+                                text=b,
+                                source_ids=[exp0.achievements[0].id],
+                                keywords_used=["Python", "FastAPI"] if i == 0 else [],
+                            )
+                            for i, b in enumerate(tailored_cv.experience[0].bullet_texts)
+                        ],
+                    }
+                ),
+                tailored_cv.experience[1].model_copy(
+                    update={
+                        "source_experience_id": exp1.id,
+                        "bullets": [
+                            TailoredBullet(
+                                text=b,
+                                source_ids=[exp1.achievements[0].id],
+                                keywords_used=[],
+                            )
+                            for b in tailored_cv.experience[1].bullet_texts
+                        ],
+                    }
+                ),
+                tailored_cv.experience[2].model_copy(
+                    update={
+                        "source_experience_id": exp2.id,
+                        "bullets": [
+                            TailoredBullet(
+                                text=b,
+                                source_ids=[exp2.achievements[0].id],
+                                keywords_used=[],
+                            )
+                            for b in tailored_cv.experience[2].bullet_texts
+                        ],
+                    }
+                ),
+            ],
+            "projects": [
+                tailored_cv.projects[0].model_copy(
+                    update={
+                        "source_project_id": proj0.id,
+                        "bullets": [
+                            TailoredBullet(
+                                text=b,
+                                source_ids=[proj0.id],
+                                keywords_used=["Redis"] if i == 1 else [],
+                            )
+                            for i, b in enumerate(tailored_cv.projects[0].bullet_texts)
+                        ],
+                    }
+                )
+            ],
+            "skills": [
+                tailored_cv.skills[0].model_copy(update={"source_skill_ids": skill_ids}),
+                *tailored_cv.skills[1:],
+            ],
+        },
+        deep=True,
+    )
+
+    monkeypatch.setattr("src.main.tailor_cv", lambda *args, **kwargs: traced_cv)
+    result_path = tmp_path / "result.json"
+
+    code = main(
+        [
+            "--job",
+            str(job_path),
+            "--out",
+            str(tmp_path / "cv.pdf"),
+            "--profile",
+            str(v2_profile_path),
+            "--no-judge",
+            "--result-json",
+            str(result_path),
+        ]
+    )
+
+    assert code == 0
+    data = json.loads(result_path.read_text(encoding="utf-8"))
+    traceability = data["traceability"]
+    assert traceability is not None
+    assert traceability["missing_source_ids"] == []
+    assert traceability["entries"]
+
+    sections = {entry["section"] for entry in traceability["entries"]}
+    assert {"summary", "experience_bullet", "project_bullet", "skill_group"} <= sections
+
+    exp_entries = [
+        entry
+        for entry in traceability["entries"]
+        if entry["section"] == "experience_bullet"
+    ]
+    assert exp_entries[0]["keywords_used"] == ["Python", "FastAPI"]
+    assert exp_entries[0]["sources"][0]["id"] == exp0.achievements[0].id
+    assert exp_entries[0]["sources"][0]["kind"] == "achievement"
+    assert exp_entries[0]["sources"][0]["text"] == exp0.achievements[0].text
+
+    proj_entries = [
+        entry
+        for entry in traceability["entries"]
+        if entry["section"] == "project_bullet"
+    ]
+    assert proj_entries[0]["sources"][0]["id"] == proj0.id
+    assert proj_entries[0]["sources"][0]["kind"] == "project"
+
+    skill_entries = [
+        entry
+        for entry in traceability["entries"]
+        if entry["section"] == "skill_group"
+    ]
+    assert skill_entries[0]["sources"]
+    assert all(src["kind"] == "skill" for src in skill_entries[0]["sources"])
 
 
 def test_cli_emits_progress_events(

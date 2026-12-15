@@ -28,12 +28,13 @@ from src.feedback import build_feedback
 from src.judge import AtsJudgment, judge_cv
 from src.pipeline.base import StageError
 from src.pipeline.cache import StageCache
+from src.pipeline.generator import build_traceability_report
 from src.pipeline.job_analyzer import JobAnalysis, analyze_job
 from src.pipeline.matcher import MatchReport, match_profile_to_job
 from src.profiles import ProfileStoreError, resolve_profile
 from src.providers import PROVIDER_NAMES, ProviderError
 from src.render import RenderError, render_cv_single_page
-from src.schema import CompanyBrief, Profile, TailoredCV
+from src.schema import CompanyBrief, Profile, TailoredCV, TraceabilityReport
 from src.tailor import TailorError, filter_keywords_to_cv, tailor_cv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -489,6 +490,17 @@ def _print_analyze_result(
     )
 
 
+def _build_traceability(
+    cv: TailoredCV,
+    profile: Profile,
+) -> TraceabilityReport | None:
+    """Construye el TraceabilityReport de forma segura sin romper mocks existentes."""
+    try:
+        return build_traceability_report(cv, profile)
+    except (ValidationError, ValueError, TypeError, AttributeError):
+        return None
+
+
 def _write_result(
     path: Path,
     out_path: Path,
@@ -502,11 +514,15 @@ def _write_result(
     judgment: AtsJudgment | None = None,
     job_analysis: JobAnalysis | None = None,
     match_report: MatchReport | None = None,
+    traceability: TraceabilityReport | None = None,
 ) -> None:
     primary_score = (
         judgment.score
         if judgment is not None and judgment.evaluated and judgment.score is not None
         else report.score
+    )
+    resolved_traceability = (
+        traceability if traceability is not None else _build_traceability(cv, profile)
     )
     result = {
         "pdf_path": str(out_path.resolve()),
@@ -520,6 +536,11 @@ def _write_result(
         ),
         "match_report": (
             match_report.model_dump(mode="json") if match_report is not None else None
+        ),
+        "traceability": (
+            resolved_traceability.model_dump(mode="json")
+            if resolved_traceability is not None
+            else None
         ),
         "keywords": report.matched_keywords,
         "missing_keywords": report.missing_keywords,
@@ -721,6 +742,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             company=company,
             schema=schema,
         )
+        traceability = _build_traceability(rendered_cv, profile)
         _emit_progress(
             args.progress,
             "ats",
@@ -778,6 +800,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             judgment=judgment,
             job_analysis=job_analysis,
             match_report=match_report,
+            traceability=traceability,
         )
     _emit_progress(args.progress, "done", "PDF generado y verificado")
     _print_result(args.out, rendered_cv, report, json_path, judgment=judgment)
