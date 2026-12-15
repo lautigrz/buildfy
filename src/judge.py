@@ -1,4 +1,13 @@
-"""Juez ATS independiente: evalúa el PDF extraído contra la descripción del puesto."""
+"""Juez ATS independiente (legado / en proceso de deprecación).
+
+.. deprecated::
+    Este módulo se mantiene únicamente por compatibilidad retroactiva.
+    Para nuevas integraciones del pipeline multi-etapa usá
+    `src.pipeline.auditor.CvAuditor` (`audit_cv`), que combina auditoría de
+    fidelidad por `source_ids`, trazabilidad y calibración de `document_ats_score`.
+    Usá `judgment_to_audit_report()` para adaptar un `AtsJudgment` existente a
+    `AuditReport`.
+"""
 
 from __future__ import annotations
 
@@ -240,7 +249,7 @@ def judge_cv(
     model: str | None = None,
     client: LLMProvider | None = None,
 ) -> AtsJudgment:
-    """Evalúa el PDF con un juez LLM independiente. Los fallos no son fatales."""
+    """Evalúa el PDF con un juez LLM independiente (deprecado: preferir `audit_cv`)."""
     if not pdf_text.strip():
         return AtsJudgment(
             evaluated=False,
@@ -308,4 +317,100 @@ def judge_cv(
         ],
         provider=provider_name,
         model=model_name,
+    )
+
+
+def judgment_to_audit_report(
+    judgment: AtsJudgment,
+    *,
+    ats_report: AtsReport | None = None,
+) -> "AuditReport":
+    """Convierte un `AtsJudgment` legado en un `AuditReport` de Etapa 4 (compatibilidad)."""
+    from src.pipeline.auditor import AuditIssue, AuditReport
+
+    issues: list[AuditIssue] = []
+    caps_applied: list[str] = []
+
+    missing_must = 0
+    for req in judgment.must_have:
+        if req.status == "missing":
+            missing_must += 1
+            issues.append(
+                AuditIssue(
+                    severity="critical",
+                    category="omission",
+                    location="must_have",
+                    explanation=f"Requisito excluyente faltante: {req.requirement}",
+                    suggested_fix=(
+                        "Incluir evidencia verificable del perfil si existe, o mantenerlo en gaps."
+                    ),
+                )
+            )
+        elif req.status == "partial":
+            issues.append(
+                AuditIssue(
+                    severity="warning",
+                    category="omission",
+                    location="must_have",
+                    explanation=f"Requisito excluyente cubierto parcialmente: {req.requirement}",
+                    suggested_fix="Reforzar con evidencia concreta respaldada por el perfil si corresponde.",
+                )
+            )
+
+    for req in judgment.nice_to_have:
+        if req.status == "missing":
+            issues.append(
+                AuditIssue(
+                    severity="info",
+                    category="omission",
+                    location="nice_to_have",
+                    explanation=f"Requisito deseable ausente: {req.requirement}",
+                    suggested_fix="Agregarlo únicamente si existe respaldo real en el perfil.",
+                )
+            )
+
+    if missing_must >= 2:
+        caps_applied.append("judge_missing_must_have_2+ (max 45)")
+    elif missing_must == 1:
+        caps_applied.append("judge_missing_must_have_1 (max 65)")
+
+    hard_ats_failed = _hard_ats_failure(ats_report)
+    if ats_report is not None:
+        for check in ats_report.checks:
+            if check.passed:
+                continue
+            detail = f" ({check.detail})" if check.detail else ""
+            is_hard = (
+                check.name.startswith("Texto extraíble")
+                or check.name.startswith("Longitud")
+            )
+            issues.append(
+                AuditIssue(
+                    severity="critical" if is_hard else "warning",
+                    category="ats_structure",
+                    location=f"ats:{check.name}",
+                    explanation=f"Check ATS fallido '{check.name}'{detail}.",
+                    suggested_fix=f"Corregir '{check.name}' en el documento generado.",
+                )
+            )
+    if hard_ats_failed:
+        caps_applied.append("ats_hard_failure (max 40)")
+
+    score = judgment.score if judgment.score is not None else 0
+    score = max(0, min(100, int(score)))
+    has_critical = any(issue.severity == "critical" for issue in issues)
+    passed = bool(judgment.evaluated and not has_critical and not hard_ats_failed)
+
+    return AuditReport(
+        evaluated=judgment.evaluated,
+        document_ats_score=score,
+        passed=passed,
+        issues=issues,
+        summary=judgment.summary or (judgment.error or ""),
+        recommendations=list(judgment.recommendations),
+        provider=judgment.provider,
+        model=judgment.model,
+        cached=False,
+        error=judgment.error,
+        caps_applied=caps_applied,
     )
