@@ -23,6 +23,7 @@ from src.cv_schemas import (
     parse_sections_arg,
     resolve_schema,
 )
+from src.doctor import format_doctor_report, run_doctor
 from src.env import load_dotenv_if_present
 from src.feedback import build_feedback
 from src.judge import AtsJudgment, judge_cv
@@ -67,9 +68,15 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--job",
-        required=True,
+        required=False,
+        default=None,
         type=Path,
         help="Archivo .txt con la descripción del puesto.",
+    )
+    parser.add_argument(
+        "--doctor",
+        action="store_true",
+        help="Verifica el estado del entorno, dependencias, proveedores y perfiles.",
     )
     parser.add_argument(
         "--out",
@@ -863,6 +870,33 @@ def _print_result(
             print(f"Juez ATS independiente: no disponible ({judgment.error})")
 
 
+def _execute_doctor(result_json: Path | None = None) -> int:
+    report = run_doctor()
+    if result_json is not None:
+        result_json.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(report, ensure_ascii=False, indent=2)
+        result_json.write_text(payload, encoding="utf-8")
+        print(payload)
+    else:
+        print(format_doctor_report(report))
+    return 0 if report["ok"] else 1
+
+
+def _run_doctor_command(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="buildfy doctor",
+        description="Verifica el estado del entorno, dependencias, proveedores y perfiles.",
+    )
+    parser.add_argument(
+        "--result-json",
+        type=Path,
+        default=None,
+        help="Ruta para guardar el reporte JSON del diagnóstico.",
+    )
+    args = parser.parse_args(list(argv))
+    return _execute_doctor(args.result_json)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args_list = list(sys.argv[1:] if argv is None else argv)
     if args_list and args_list[0] == "profile-upgrade":
@@ -872,7 +906,18 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         load_dotenv_if_present(PROJECT_ROOT / ".env")
-    args = _build_parser().parse_args(args_list)
+
+    if args_list and args_list[0] == "doctor":
+        return _run_doctor_command(args_list[1:])
+
+    parser = _build_parser()
+    args = parser.parse_args(args_list)
+
+    if args.doctor:
+        return _execute_doctor(args.result_json)
+
+    if args.job is None:
+        parser.error("el argumento --job es obligatorio salvo cuando se usa --doctor.")
 
     try:
         if not args.analyze_only and args.out is None:

@@ -9,7 +9,10 @@ from src.profiles import (
     ProfileStoreError,
     import_profile,
     list_profiles,
+    read_profile_data,
     resolve_profile,
+    save_profile_data,
+    validate_profile_data,
 )
 
 PROFILE_DATA = {
@@ -70,3 +73,70 @@ def test_import_profile_rejects_invalid_json(tmp_path: Path) -> None:
 
     with pytest.raises(ProfileStoreError, match="no es válido"):
         import_profile(source, tmp_path)
+
+
+def test_read_profile_data_returns_entry_and_validated_dict(tmp_path: Path) -> None:
+    _write_profile(tmp_path / "data" / "profile.json", "Ana Pérez")
+
+    entry, payload = read_profile_data(None, tmp_path)
+
+    assert entry.default is True
+    assert entry.name == "Ana Pérez"
+    assert payload["personal"]["email"] == "ana@example.com"
+    assert payload["summary_base"] == "Desarrolladora backend."
+
+
+def test_validate_profile_data_reports_valid_and_invalid_fields() -> None:
+    ok_res = validate_profile_data(PROFILE_DATA)
+    assert ok_res["ok"] is True
+    assert ok_res["errors"] == []
+    assert ok_res["profile"]["personal"]["name"] == "Ana Pérez"
+
+    bad_res = validate_profile_data({"personal": {"name": "Sin Email"}})
+    assert bad_res["ok"] is False
+    assert bad_res["profile"] is None
+    assert any(err["field"] == "personal.email" for err in bad_res["errors"])
+    assert any(err["field"] == "summary_base" for err in bad_res["errors"])
+
+
+def test_save_profile_data_creates_upgraded_v2_and_updates_existing(
+    tmp_path: Path,
+) -> None:
+    raw = {
+        "personal": {"name": "Lucía Gómez", "email": "lucia@example.com"},
+        "summary_base": "Backend Python con FastAPI.",
+        "experience": [
+            {
+                "company": "Acme",
+                "title": "Backend Dev",
+                "start": "2022-01",
+                "responsibilities": [
+                    {"text": "Desarrollo de APIs en Python y FastAPI"}
+                ],
+            }
+        ],
+        "skills": {"languages": ["Python"], "frameworks": ["FastAPI"]},
+    }
+
+    entry1, saved1 = save_profile_data(raw, root=tmp_path)
+    assert entry1.path.parent == tmp_path / "data" / "profiles"
+    assert entry1.path.name == "luc-a-g-mez.json"
+    assert saved1["schema_version"] == 2
+    assert saved1["experience"][0]["id"]
+    assert saved1["skill_entries"]
+    assert any(s["name"] == "Python" and s["evidence_ids"] for s in saved1["skill_entries"])
+
+    # Crear otro sin identifier evita colisión de nombre
+    entry2, _ = save_profile_data(raw, root=tmp_path)
+    assert entry2.path.name == "luc-a-g-mez-2.json"
+
+    # Guardar con identifier sobrescribe el existente
+    updated_raw = json.loads(json.dumps(saved1))
+    updated_raw["summary_base"] = "Backend Senior Python."
+    entry_upd, saved_upd = save_profile_data(
+        updated_raw, identifier=entry1.id, root=tmp_path
+    )
+    assert entry_upd.path == entry1.path
+    assert saved_upd["summary_base"] == "Backend Senior Python."
+    _, reloaded = read_profile_data(entry1.id, tmp_path)
+    assert reloaded["summary_base"] == "Backend Senior Python."
