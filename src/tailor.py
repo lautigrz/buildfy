@@ -1804,6 +1804,8 @@ def _collect_provenance_violations(
 
     summary_enabled = schema is None or schema.has_section("summary")
     for sid in cv.summary_source_ids:
+        if sid == "summary_base" and normalized.profile.summary_base.strip():
+            continue
         if sid not in normalized.id_index:
             violations.append(
                 f"source_id inexistente en summary_source_ids: '{sid}'"

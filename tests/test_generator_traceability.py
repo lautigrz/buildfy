@@ -882,3 +882,22 @@ def test_render_cv_single_page_preserves_bullet_source_ids(
         {k: v for k, v in fit.data.items() if k not in {"personal", "layout", "schema"}}
     )
     assert revalidated.experience[0].bullets[0].source_ids == ["ach_nimbus_1"]
+
+
+def test_summary_base_source_id_is_accepted_and_resolved() -> None:
+    profile = _v2_profile()
+    data = _traceable_cv_dict()
+    data["summary_source_ids"] = ["summary_base"]
+    cv = TailoredCV.model_validate(data)
+
+    validate_provenance(cv, profile, require_traceability=True)
+    report = build_traceability_report(cv, profile)
+    assert report.missing_source_ids == []
+    assert report.all_traced
+    summary_entry = report.entries[0]
+    assert summary_entry.section == "summary"
+    assert summary_entry.source_ids == ["summary_base"]
+    assert summary_entry.sources[0].id == "summary_base"
+    assert summary_entry.sources[0].kind == "summary_base"
+    assert profile.summary_base.strip() in summary_entry.sources[0].text
+

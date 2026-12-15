@@ -71,7 +71,7 @@ GENERATOR_TOOL_NAME = "submit_cv"
 
 _TRACEABILITY_SYSTEM_RULES = """Reglas obligatorias de trazabilidad y procedencia (`source_ids`):
 - Todo `source_id` citado debe existir exactamente en el perfil normalizado entregado en `<perfil>`.
-- `summary_source_ids`: incluí los IDs del perfil (`exp_*`, `ach_*`, `resp_*`, `proj_*`, `skill_*`, etc.) que respaldan el resumen junto con `summary_base`.
+- `summary_source_ids`: incluí los IDs del perfil (`exp_*`, `ach_*`, `resp_*`, `proj_*`, `skill_*`, etc.) y/o `"summary_base"` que respaldan el resumen.
 - Cada objeto de `experience` debe declarar `source_experience_id` con el `id` exacto de esa experiencia en `<perfil>`.
 - Cada bullet de `experience` debe ser un objeto `TailoredBullet` con `{"text": ..., "source_ids": [...], "keywords_used": [...]}`.
 - Aislamiento estricto entre experiencias: un bullet dentro de `exp_X` SOLO puede citar `source_ids` pertenecientes a `exp_X` (el propio `exp_X` o sus `resp_*` / `ach_*`). Está terminantemente prohibido citar IDs de otra empresa o experiencia.
@@ -162,6 +162,15 @@ def build_traceability_report(
             if sid not in seen_cited:
                 seen_cited.add(sid)
                 cited_ids.append(sid)
+            if sid == "summary_base" and normalized.profile.summary_base.strip():
+                sources.append(
+                    TraceabilitySource(
+                        id="summary_base",
+                        kind="summary_base",
+                        text=normalized.profile.summary_base.strip(),
+                    )
+                )
+                continue
             item = normalized.get(sid)
             if item is None:
                 if sid not in seen_missing:
