@@ -3,6 +3,14 @@
 CV generator: `jobs/*.txt` + `data/profile.json` (or `data/profiles/*.json`) -> LLM -> `TailoredCV` -> `templates/cv.typ` -> `output/*.pdf` (single page).
 A React/Electron desktop UI shells out to the Python CLI; there is no HTTP server.
 
+## Flujo de trabajo de agentes y Git
+
+- **Agente principal y delegación en paralelo**: Un agente principal coordina cada tarea. Debe identificar subtareas independientes que puedan ejecutarse en paralelo y delegarlas a subagentes especializados, integrando luego los resultados y validando el conjunto antes de dar la tarea por terminada.
+- **Git worktrees**: Se pueden usar `git worktree` (o workspaces aislados equivalentes) para aislar el trabajo paralelo de los agentes o múltiples ramas sin interferir con el directorio de trabajo principal; limpiar los worktrees temporales al finalizar.
+- **Nueva rama por cada cambio**: Todo cambio nuevo debe realizarse en una rama dedicada (ej. `feat/...`, `fix/...`, `chore/...`) creada desde la rama base actualizada. No commitear cambios directamente en `main`.
+- **Commit y Pull Request al finalizar**: Al completar la tarea y verificar las pruebas/checks correspondientes, realizar commit en la rama del cambio, hacer push al remoto y crear un Pull Request describiendo los cambios y las validaciones ejecutadas.
+- **Documentación por tarea (`.md`)**: Cada tarea realizada —tanto por el agente principal como por cualquier subagente delegado— debe documentarse en un archivo `.md` individual dentro de `docs/tasks/`, usando un nombre que los diferencie (ej. `YYYY-MM-DD_HH-mm_<tarea>_<agente>.md`). Cada documento debe registrar: qué se hizo, quién la realizó (agente principal o subagente y su rol), qué modelo realizó el cambio, qué cambios aplicó (archivos y acciones) y cuánto tardó (duración o marcas de inicio y fin).
+
 ## Commands (run from repo root)
 
 - Install: `python -m venv .venv`, activate it, then `python -m pip install -e ".[dev]"`.
