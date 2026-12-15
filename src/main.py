@@ -17,6 +17,8 @@ from src.company import research_company
 from src.cv_schemas import (
     DEFAULT_SCHEMA_ID,
     SCHEMA_IDS,
+    SCHEMA_PRESETS,
+    SECTION_UI_LABELS,
     ResolvedSchema,
     parse_sections_arg,
     resolve_schema,
@@ -27,6 +29,7 @@ from src.judge import AtsJudgment, judge_cv
 from src.pipeline.base import StageError
 from src.pipeline.cache import StageCache
 from src.pipeline.job_analyzer import JobAnalysis, analyze_job
+from src.pipeline.matcher import MatchReport, match_profile_to_job
 from src.profiles import ProfileStoreError, resolve_profile
 from src.providers import PROVIDER_NAMES, ProviderError
 from src.render import RenderError, render_cv_single_page
@@ -54,9 +57,15 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--out",
-        required=True,
+        required=False,
+        default=None,
         type=Path,
-        help="Ruta del PDF de salida.",
+        help="Ruta del PDF de salida (obligatorio salvo con --analyze-only).",
+    )
+    parser.add_argument(
+        "--analyze-only",
+        action="store_true",
+        help="Ejecuta únicamente análisis del puesto y compatibilidad sin generar PDF.",
     )
     parser.add_argument(
         "--profile",
@@ -243,28 +252,37 @@ def _run_job_analysis(
     provider: str | None,
     model: str | None,
     progress: bool,
+    cache: StageCache | None = None,
+    fatal: bool = False,
 ) -> JobAnalysis | None:
-    """Ejecuta la Etapa 1 (JobAnalyzer) y emite su progreso; los fallos no son fatales."""
+    """Ejecuta la Etapa 1 (JobAnalyzer) y emite su progreso."""
     _emit_progress(
         progress,
         "analyzing_job",
         "Analizando requisitos y esquema del puesto",
         status="active",
     )
+    active_cache = cache if cache is not None else StageCache()
     try:
         analysis_result = analyze_job(
             job_description,
             provider=provider,
             model=model,
-            cache=StageCache(),
+            cache=active_cache,
         )
     except (StageError, ProviderError, ValidationError, ValueError):
         _emit_progress(
             progress,
             "analyzing_job",
-            "No se pudo completar el análisis previo; continuando generación",
+            (
+                "No se pudo analizar la descripción del puesto"
+                if fatal
+                else "No se pudo completar el análisis previo; continuando generación"
+            ),
             status="error",
         )
+        if fatal:
+            raise
         return None
 
     if isinstance(analysis_result, JobAnalysis):
@@ -292,6 +310,185 @@ def _run_job_analysis(
     return job_analysis
 
 
+def _run_profile_match(
+    job_analysis: JobAnalysis,
+    profile: Profile,
+    *,
+    provider: str | None,
+    model: str | None,
+    progress: bool,
+    cache: StageCache | None = None,
+    fatal: bool = False,
+) -> MatchReport | None:
+    """Ejecuta la Etapa 2 (ProfileMatcher) y emite su progreso."""
+    _emit_progress(
+        progress,
+        "matching",
+        "Evaluando compatibilidad entre el perfil y el puesto",
+        status="active",
+    )
+    active_cache = cache if cache is not None else StageCache()
+    try:
+        match_result = match_profile_to_job(
+            job_analysis,
+            profile,
+            provider=provider,
+            model=model,
+            cache=active_cache,
+        )
+    except (StageError, ProviderError, ValidationError, ValueError):
+        _emit_progress(
+            progress,
+            "matching",
+            (
+                "No se pudo evaluar la compatibilidad con el puesto"
+                if fatal
+                else "No se pudo evaluar el encaje previo; continuando generación"
+            ),
+            status="error",
+        )
+        if fatal:
+            raise
+        return None
+
+    if isinstance(match_result, MatchReport):
+        match_report = match_result
+        cached = False
+        elapsed_ms: int | None = None
+    else:
+        match_report = match_result.data
+        cached = match_result.metrics.cached
+        elapsed_ms = match_result.metrics.elapsed_ms
+
+    message = (
+        f"Compatibilidad en caché ({match_report.profile_fit_score}/100 · {match_report.fit_verdict})"
+        if cached
+        else f"Compatibilidad evaluada: {match_report.profile_fit_score}/100 ({match_report.fit_verdict})"
+    )
+    _emit_progress(
+        progress,
+        "matching",
+        message,
+        cached=cached,
+        duration_ms=elapsed_ms,
+        status="cached" if cached else "completed",
+    )
+    return match_report
+
+
+def _build_schema_suggestion(
+    job_analysis: JobAnalysis,
+    profile: Profile,
+) -> dict[str, Any]:
+    """Sugiere el esquema y las secciones más adecuadas según el puesto y perfil."""
+    preset = SCHEMA_PRESETS[job_analysis.recommended_schema]
+    has_skills = bool(
+        profile.skill_entries
+        or any(
+            getattr(profile.skills, attr, None)
+            for attr in ("languages", "frameworks", "cloud", "databases", "tools")
+        )
+    )
+    has_content = {
+        "summary": bool(profile.summary_base.strip()),
+        "experience": bool(profile.experience),
+        "projects": bool(profile.projects),
+        "skills": has_skills,
+        "education": bool(profile.education),
+        "certifications": bool(profile.certifications),
+        "languages": bool(profile.languages),
+        "references": bool(profile.references),
+    }
+    suggested_sections = [
+        sec for sec in preset.default_sections if has_content.get(sec, True)
+    ] or list(preset.default_sections)
+    area_or_lang = job_analysis.work_area.strip() or job_analysis.recommended_schema.upper()
+    return {
+        "schema_id": preset.id,
+        "schema_name": preset.name,
+        "sections": suggested_sections,
+        "include_tech_links": preset.include_tech_links,
+        "include_availability": preset.include_availability,
+        "reason": f"Esquema '{preset.name}' recomendado para '{job_analysis.role_title}' ({area_or_lang}).",
+    }
+
+
+def _write_analyze_result(
+    path: Path,
+    profile: Profile,
+    job_analysis: JobAnalysis,
+    match_report: MatchReport,
+    schema_suggestion: dict[str, Any],
+) -> None:
+    result = {
+        "mode": "analyze_only",
+        "candidate_name": profile.personal.name,
+        "lang": job_analysis.detected_lang,
+        "job_analysis": job_analysis.model_dump(mode="json"),
+        "match_report": match_report.model_dump(mode="json"),
+        "schema_suggestion": schema_suggestion,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(result, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def _print_analyze_result(
+    profile: Profile,
+    job_analysis: JobAnalysis,
+    match_report: MatchReport,
+    schema_suggestion: dict[str, Any],
+) -> None:
+    status_labels = {
+        "direct": "DIRECTO",
+        "equivalent": "EQUIVALENTE",
+        "partial": "PARCIAL",
+        "related_non_equivalent": "RELACIONADO (NO EQUIV.)",
+        "missing": "FALTANTE",
+    }
+    print(f"Pre-análisis para: {profile.personal.name}")
+    print(
+        f"Puesto: {job_analysis.role_title} · {job_analysis.work_area} "
+        f"({job_analysis.seniority}, idioma {job_analysis.detected_lang.upper()})"
+    )
+    print(
+        f"Compatibilidad: {match_report.profile_fit_score}/100 "
+        f"(veredicto: {match_report.fit_verdict.upper()})"
+    )
+    bd = match_report.breakdown
+    print(
+        "Desglose: "
+        f"excluyentes {round(bd.must_have_ratio * 100)}% · "
+        f"deseables {round(bd.nice_to_have_ratio * 100)}% · "
+        f"keywords {round(bd.keyword_coverage_ratio * 100)}%"
+    )
+    print()
+    print(f"Requisitos ({len(match_report.requirement_matches)}):")
+    for req in match_report.requirement_matches:
+        tag = status_labels.get(req.status, req.status.upper())
+        prio = "Excluyente" if req.priority == "must_have" else "Deseable"
+        print(f"  [{tag}] ({prio}) {req.requirement_text}")
+
+    ka = match_report.keyword_analysis
+    print()
+    print("Keywords:")
+    print(f"  Exactas ({len(ka.exact)}): {', '.join(ka.exact) or '-'}")
+    print(f"  Equivalentes ({len(ka.equivalent)}): {', '.join(ka.equivalent) or '-'}")
+    print(f"  Semánticas ({len(ka.semantic)}): {', '.join(ka.semantic) or '-'}")
+    print(f"  Faltantes ({len(ka.missing)}): {', '.join(ka.missing) or '-'}")
+
+    section_labels = [
+        SECTION_UI_LABELS.get(sec, sec) for sec in schema_suggestion["sections"]
+    ]
+    print()
+    print(
+        f"Esquema sugerido: {schema_suggestion['schema_name']} "
+        f"[{', '.join(section_labels)}]"
+    )
+
+
 def _write_result(
     path: Path,
     out_path: Path,
@@ -304,6 +501,7 @@ def _write_result(
     schema: ResolvedSchema | None = None,
     judgment: AtsJudgment | None = None,
     job_analysis: JobAnalysis | None = None,
+    match_report: MatchReport | None = None,
 ) -> None:
     primary_score = (
         judgment.score
@@ -319,6 +517,9 @@ def _write_result(
         "company": company.model_dump() if company is not None else None,
         "job_analysis": (
             job_analysis.model_dump(mode="json") if job_analysis is not None else None
+        ),
+        "match_report": (
+            match_report.model_dump(mode="json") if match_report is not None else None
         ),
         "keywords": report.matched_keywords,
         "missing_keywords": report.missing_keywords,
@@ -402,19 +603,64 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(args_list)
 
     try:
+        if not args.analyze_only and args.out is None:
+            raise ValueError(
+                "El argumento --out es obligatorio salvo cuando se usa --analyze-only."
+            )
         _emit_progress(args.progress, "loading", "Leyendo perfil y descripción")
-        schema = resolve_schema(
-            args.schema,
-            parse_sections_arg(args.sections),
-            include_tech_links=args.tech_links,
-        )
         profile = _load_profile(resolve_profile(args.profile))
         job_description = _load_job(args.job)
+        stage_cache = StageCache()
         job_analysis = _run_job_analysis(
             job_description,
             provider=args.provider,
             model=args.model,
             progress=args.progress,
+            cache=stage_cache,
+            fatal=args.analyze_only,
+        )
+        match_report = (
+            _run_profile_match(
+                job_analysis,
+                profile,
+                provider=args.provider,
+                model=args.model,
+                progress=args.progress,
+                cache=stage_cache,
+                fatal=args.analyze_only,
+            )
+            if job_analysis is not None
+            else None
+        )
+        if args.analyze_only:
+            assert job_analysis is not None and match_report is not None
+            schema_suggestion = _build_schema_suggestion(job_analysis, profile)
+            if args.result_json is not None:
+                _write_analyze_result(
+                    args.result_json,
+                    profile,
+                    job_analysis,
+                    match_report,
+                    schema_suggestion,
+                )
+            _emit_progress(
+                args.progress,
+                "done",
+                "Análisis de compatibilidad completado",
+            )
+            _print_analyze_result(
+                profile,
+                job_analysis,
+                match_report,
+                schema_suggestion,
+            )
+            return 0
+
+        assert args.out is not None
+        schema = resolve_schema(
+            args.schema,
+            parse_sections_arg(args.sections),
+            include_tech_links=args.tech_links,
         )
         company: CompanyBrief | None = None
         if args.company or args.company_url:
@@ -447,6 +693,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.tech_links is not None
         ):
             tailor_kwargs["schema"] = schema
+        if match_report is not None:
+            tailor_kwargs["match_report"] = match_report
         cv = tailor_cv(job_description, profile, **tailor_kwargs)
         payload = build_payload(profile, cv, schema=schema)
         _emit_progress(
@@ -502,6 +750,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 model=args.judge_model or args.model,
             )
     except (
+        StageError,
+        ProviderError,
         TailorError,
         RenderError,
         AtsError,
@@ -527,6 +777,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             schema=schema,
             judgment=judgment,
             job_analysis=job_analysis,
+            match_report=match_report,
         )
     _emit_progress(args.progress, "done", "PDF generado y verificado")
     _print_result(args.out, rendered_cv, report, json_path, judgment=judgment)

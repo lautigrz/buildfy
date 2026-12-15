@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 import type {
+  RunMode,
   RunStage,
   RunStatus,
   StageHistory,
@@ -13,6 +14,7 @@ import type {
 interface GenerationStatusProps {
   status: RunStatus;
   stage: RunStage;
+  runMode?: RunMode;
   stageHistory?: StageHistory;
   stageMessage?: string | null;
   modelLabel: string;
@@ -82,9 +84,16 @@ function resolveStepStatus(
   return "pending";
 }
 
+const ANALYZE_STAGE_IDS: ReadonlySet<PipelineStageId> = new Set([
+  "loading",
+  "analyzing_job",
+  "matching",
+]);
+
 export function GenerationStatus({
   status,
   stage,
+  runMode = "generate",
   stageHistory = {},
   stageMessage,
   modelLabel,
@@ -94,7 +103,13 @@ export function GenerationStatus({
 }: GenerationStatusProps) {
   if (status === "idle") return null;
 
+  const isAnalyzeMode = status === "analyzing" || runMode === "analyze";
+  const isRunning = status === "generating" || status === "analyzing";
+
   const visibleStages = STAGE_CATALOG.filter((item) => {
+    if (isAnalyzeMode) {
+      return ANALYZE_STAGE_IDS.has(item.id);
+    }
     if (item.core) return true;
     if (item.id === "company" && hasCompany) return true;
     if (item.id === "judge" && useJudge) return true;
@@ -130,26 +145,33 @@ export function GenerationStatus({
     null;
 
   const stateBadge =
-    status === "generating"
+    isRunning
       ? {
           label: currentStage
             ? currentStage.id === "llm"
               ? `Generando (${modelLabel})`
               : `${currentStage.label}…`
-            : "En curso",
+            : isAnalyzeMode
+              ? "Analizando…"
+              : "En curso",
           className: "border-border bg-muted text-foreground",
         }
       : status === "success"
-        ? {
-            label:
-              atsPassed === false
-                ? "PDF listo · revisar ATS"
-                : "PDF verificado",
-            className:
-              atsPassed === false
-                ? "border-warning/30 bg-warning-soft text-warning"
-                : "border-success/25 bg-success-soft text-success",
-          }
+        ? isAnalyzeMode
+          ? {
+              label: "Compatibilidad analizada",
+              className: "border-success/25 bg-success-soft text-success",
+            }
+          : {
+              label:
+                atsPassed === false
+                  ? "PDF listo · revisar ATS"
+                  : "PDF verificado",
+              className:
+                atsPassed === false
+                  ? "border-warning/30 bg-warning-soft text-warning"
+                  : "border-success/25 bg-success-soft text-success",
+            }
         : {
             label: "Interrumpido",
             className:
@@ -186,7 +208,7 @@ export function GenerationStatus({
         )}
       />
 
-      {status === "generating" && activeMessage && (
+      {isRunning && activeMessage && (
         <p className="mt-1.5 truncate text-[11px] text-muted-foreground">
           {activeMessage}
         </p>

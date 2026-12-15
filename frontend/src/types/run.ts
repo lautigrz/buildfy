@@ -1,4 +1,11 @@
-export type RunStatus = "idle" | "generating" | "success" | "error";
+export type RunStatus =
+  | "idle"
+  | "analyzing"
+  | "generating"
+  | "success"
+  | "error";
+
+export type RunMode = "analyze" | "generate";
 
 export type RunStage =
   | "idle"

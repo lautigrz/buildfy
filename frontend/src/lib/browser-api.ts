@@ -1,4 +1,5 @@
 import type {
+  AnalyzeResponse,
   ConfigResponse,
   CvAgentApi,
   GenerateResponse,
@@ -44,6 +45,74 @@ function parseSseChunk(
     }
   }
   return remainder;
+}
+
+async function postSseAction<TResult extends { ok: boolean; canceled?: boolean; error?: string }>(
+  url: string,
+  payload: unknown,
+  fallbackError: string,
+): Promise<TResult> {
+  activeController?.abort();
+  const controller = new AbortController();
+  activeController = controller;
+
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+
+    if (!res.ok || !res.body) {
+      const errPayload = (await res.json().catch(() => null)) as
+        | { error?: string }
+        | null;
+      return {
+        ok: false,
+        error: errPayload?.error ?? `Error HTTP ${res.status}`,
+      } as TResult;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finalResult: TResult | undefined;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      buffer = parseSseChunk(buffer, (eventName, data) => {
+        const parsed = JSON.parse(data) as unknown;
+        if (eventName === "progress") {
+          emitProgress(parsed as ProgressEvent);
+        } else if (eventName === "result") {
+          finalResult = parsed as TResult;
+        }
+      });
+    }
+
+    return (
+      finalResult ??
+      ({
+        ok: false,
+        error: "La respuesta del servidor finalizó sin resultado.",
+      } as TResult)
+    );
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      return { ok: false, canceled: true } as TResult;
+    }
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : fallbackError,
+    } as TResult;
+  } finally {
+    if (activeController === controller) {
+      activeController = null;
+    }
+  }
 }
 
 export const browserCvAgentApi: CvAgentApi = {
@@ -96,74 +165,25 @@ export const browserCvAgentApi: CvAgentApi = {
     });
   },
 
+  async analyze(payload): Promise<AnalyzeResponse> {
+    return postSseAction<AnalyzeResponse>(
+      "/api/analyze",
+      payload,
+      "Error al analizar la compatibilidad.",
+    );
+  },
+
   async generate(payload): Promise<GenerateResponse> {
-    activeController?.abort();
-    const controller = new AbortController();
-    activeController = controller;
-
-    try {
-      const res = await fetch("/api/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-
-      if (!res.ok || !res.body) {
-        const errPayload = (await res.json().catch(() => null)) as
-          | { error?: string }
-          | null;
-        return {
-          ok: false,
-          error: errPayload?.error ?? `Error HTTP ${res.status}`,
-        };
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let finalResult: GenerateResponse | undefined;
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        buffer = parseSseChunk(buffer, (eventName, data) => {
-          const parsed = JSON.parse(data) as unknown;
-          if (eventName === "progress") {
-            emitProgress(parsed as ProgressEvent);
-          } else if (eventName === "result") {
-            finalResult = parsed as GenerateResponse;
-          }
-        });
-      }
-
-      const resolved = finalResult as GenerateResponse | undefined;
-      if (resolved?.ok && resolved.pdfBase64) {
-        lastPdfBase64 = resolved.pdfBase64;
-        lastFileName = resolved.fileName ?? "cv.pdf";
-      }
-
-      return (
-        resolved ?? {
-          ok: false,
-          error: "La respuesta del servidor finalizó sin resultado.",
-        }
-      );
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        return { ok: false, canceled: true };
-      }
-      return {
-        ok: false,
-        error:
-          error instanceof Error ? error.message : "Error al generar el CV.",
-      };
-    } finally {
-      if (activeController === controller) {
-        activeController = null;
-      }
+    const resolved = await postSseAction<GenerateResponse>(
+      "/api/generate",
+      payload,
+      "Error al generar el CV.",
+    );
+    if (resolved.ok && resolved.pdfBase64) {
+      lastPdfBase64 = resolved.pdfBase64;
+      lastFileName = resolved.fileName ?? "cv.pdf";
     }
+    return resolved;
   },
 
   async cancel(): Promise<{ ok: boolean }> {

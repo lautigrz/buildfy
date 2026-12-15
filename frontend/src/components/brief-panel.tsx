@@ -8,6 +8,7 @@ import {
   FileText,
   Loader2,
   Plus,
+  ScanSearch,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -44,17 +45,19 @@ import type {
   ProfileSummary,
   SampleJob,
 } from "@/types/cv-agent";
-import type { RunStage, RunStatus, StageHistory } from "@/types/run";
+import type { RunMode, RunStage, RunStatus, StageHistory } from "@/types/run";
 
 interface BriefPanelProps {
   jobText: string;
   onJobTextChange: (value: string) => void;
+  onAnalyze: () => void;
   onGenerate: () => void;
   onCancel: () => void;
   samples: SampleJob[];
   onLoadSample: (sample?: SampleJob) => void;
   onClear: () => void;
   status: RunStatus;
+  runMode: RunMode;
   stage: RunStage;
   stageHistory: StageHistory;
   stageMessage: string | null;
@@ -90,12 +93,14 @@ interface BriefPanelProps {
 export function BriefPanel({
   jobText,
   onJobTextChange,
+  onAnalyze,
   onGenerate,
   onCancel,
   samples,
   onLoadSample,
   onClear,
   status,
+  runMode,
   stage,
   stageHistory,
   stageMessage,
@@ -133,7 +138,9 @@ export function BriefPanel({
   const trimmed = jobText.trim();
   const words = trimmed ? trimmed.split(/\s+/).length : 0;
   const characters = jobText.length;
+  const analyzing = status === "analyzing";
   const generating = status === "generating";
+  const busy = analyzing || generating;
   const modelLabel =
     provider && model
       ? `${provider} / ${model}`
@@ -227,7 +234,7 @@ export function BriefPanel({
                 onChange={(event) =>
                   onSchemaChange(event.target.value as CvSchemaId)
                 }
-                disabled={generating || schemas.length === 0}
+                disabled={busy || schemas.length === 0}
                 className="h-9 w-full appearance-none rounded-lg border border-input bg-background pr-7 pl-2.5 text-xs text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
               >
                 {schemas.map((schema) => (
@@ -254,7 +261,7 @@ export function BriefPanel({
                 onChange={(event) =>
                   onLangChange(event.target.value as CvLanguageOption)
                 }
-                disabled={generating}
+                disabled={busy}
                 className="h-9 w-full appearance-none rounded-lg border border-input bg-background pr-7 pl-2.5 text-xs text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
               >
                 <option value="auto">Automático</option>
@@ -312,7 +319,7 @@ export function BriefPanel({
                     variant="ghost"
                     size="sm"
                     className="btn-press h-7 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
-                    disabled={generating}
+                    disabled={busy}
                   >
                     <FileText className="size-3.5" />
                     Cargar ejemplo
@@ -381,7 +388,7 @@ export function BriefPanel({
                 size="sm"
                 className="btn-press h-7 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
                 onClick={() => onLoadSample()}
-                disabled={generating}
+                disabled={busy}
               >
                 <FileText className="size-3.5" />
                 Cargar ejemplo
@@ -394,7 +401,7 @@ export function BriefPanel({
               size="sm"
               className="btn-press h-7 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
               onClick={onClear}
-              disabled={!jobText || generating}
+              disabled={!jobText || busy}
             >
               <Eraser className="size-3.5" />
               Limpiar
@@ -469,7 +476,7 @@ export function BriefPanel({
                     <button
                       key={section.key}
                       type="button"
-                      disabled={generating}
+                      disabled={busy}
                       aria-pressed={active}
                       onClick={() => onToggleSection(section.key)}
                       className={cn(
@@ -477,7 +484,7 @@ export function BriefPanel({
                         active
                           ? "border-primary bg-primary text-primary-foreground"
                           : "border-border bg-card text-muted-foreground hover:border-input hover:text-foreground",
-                        generating && "pointer-events-none opacity-50",
+                        busy && "pointer-events-none opacity-50",
                       )}
                     >
                       {active && <Check className="size-3" />}
@@ -500,7 +507,7 @@ export function BriefPanel({
                   id="switch-tech-links"
                   size="sm"
                   checked={includeTechLinks}
-                  disabled={generating}
+                  disabled={busy}
                   onCheckedChange={onIncludeTechLinksChange}
                 />
               </div>
@@ -516,7 +523,7 @@ export function BriefPanel({
                   id="switch-judge"
                   size="sm"
                   checked={useJudge}
-                  disabled={generating}
+                  disabled={busy}
                   onCheckedChange={onUseJudgeChange}
                 />
               </div>
@@ -537,7 +544,7 @@ export function BriefPanel({
                     onChange={(event) => onCompanyNameChange(event.target.value)}
                     placeholder="Nombre de la empresa"
                     maxLength={160}
-                    disabled={generating}
+                    disabled={busy}
                     className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
                   />
                 </div>
@@ -552,7 +559,7 @@ export function BriefPanel({
                     onChange={(event) => onCompanyUrlChange(event.target.value)}
                     placeholder="https://empresa.com"
                     maxLength={500}
-                    disabled={generating}
+                    disabled={busy}
                     spellCheck={false}
                     className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
                   />
@@ -565,12 +572,28 @@ export function BriefPanel({
 
       {/* Sticky action & progress footer: always visible without scrolling */}
       <div className="shrink-0 border-t border-border bg-card px-4 py-3 sm:px-5">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
-            className="btn-press h-10 flex-1 justify-between rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground shadow-xs hover:bg-primary/90"
+            variant="outline"
+            className="btn-press h-10 gap-1.5 rounded-lg px-3 text-xs font-medium"
+            onClick={onAnalyze}
+            disabled={busy}
+            aria-busy={analyzing}
+          >
+            {analyzing ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <ScanSearch className="size-3.5" />
+            )}
+            {analyzing ? "Analizando…" : "Analizar compatibilidad"}
+          </Button>
+
+          <Button
+            type="button"
+            className="btn-press h-10 min-w-[160px] flex-1 justify-between rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground shadow-xs hover:bg-primary/90"
             onClick={onGenerate}
-            disabled={generating}
+            disabled={busy}
             aria-busy={generating}
           >
             <span className="flex items-center gap-2">
@@ -581,14 +604,14 @@ export function BriefPanel({
               )}
               {generating
                 ? "Generando CV…"
-                : status === "error"
+                : status === "error" && runMode === "generate"
                   ? "Reintentar"
                   : "Generar CV"}
             </span>
             <ArrowRight className="size-4 opacity-80" />
           </Button>
 
-          {generating && (
+          {busy && (
             <Button
               type="button"
               variant="outline"
@@ -608,7 +631,9 @@ export function BriefPanel({
           >
             <CircleAlert className="size-4 text-destructive" />
             <AlertTitle className="text-xs font-semibold">
-              No se pudo generar el CV
+              {runMode === "analyze"
+                ? "No se pudo analizar la compatibilidad"
+                : "No se pudo generar el CV"}
             </AlertTitle>
             <AlertDescription className="mt-1 text-xs leading-relaxed break-words text-muted-foreground">
               <p>{error.split("\n")[0]}</p>
@@ -629,6 +654,7 @@ export function BriefPanel({
         <GenerationStatus
           status={status}
           stage={stage}
+          runMode={runMode}
           stageHistory={stageHistory}
           stageMessage={stageMessage}
           modelLabel={modelLabel}
