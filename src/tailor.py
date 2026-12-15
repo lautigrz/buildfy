@@ -13,6 +13,7 @@ from pydantic import Field, ValidationError
 
 from src.cv_schemas import SECTION_KEYS, ResolvedSchema, resolve_schema
 from src.pipeline.matcher import KeywordAnalysis, MatchReport
+from src.profile_normalizer import NormalizedProfile, normalize_profile
 from src.providers import (
     DEFAULT_MODELS,
     LLMProvider,
@@ -30,8 +31,10 @@ from src.schema import (
     MAX_SUMMARY_LINES,
     CompanyBrief,
     Profile,
+    TailoredBullet,
     TailoredCV,
     _StrictModel,
+    bullet_text,
 )
 
 MAX_ATTEMPTS = 2
@@ -206,7 +209,13 @@ def _skill_pool(profile: Profile) -> set[str]:
     values: list[str] = [profile.summary_base]
     for items in profile.skills.model_dump().values():
         values.extend(str(item) for item in items)
+    for skill_entry in profile.skill_entries:
+        values.append(skill_entry.name)
+        values.extend(skill_entry.synonyms)
     for experience in profile.experience:
+        for responsibility in experience.responsibilities:
+            values.append(responsibility.text)
+            values.extend(responsibility.tags)
         for achievement in experience.achievements:
             values.append(achievement.text)
             values.extend(achievement.tags)
@@ -411,9 +420,16 @@ def _ensure_fallback_skills(
 def _raw_cv_text(cv: TailoredCV) -> str:
     parts: list[str] = [cv.summary]
     for item in cv.experience:
-        parts.extend([item.company, item.title, *item.bullets])
+        parts.extend([item.company, item.title, *item.bullet_texts])
     for item in cv.projects:
-        parts.extend([item.name, item.description or "", *item.technologies, *item.bullets])
+        parts.extend(
+            [
+                item.name,
+                item.description or "",
+                *item.technologies,
+                *item.bullet_texts,
+            ]
+        )
     for group in cv.skills:
         parts.extend(group.items)
     for item in cv.education:
@@ -480,11 +496,11 @@ FILLER_TERMS = (
 def _narrative_text(cv: TailoredCV) -> str:
     parts = [cv.summary]
     for role in cv.experience:
-        parts.extend(role.bullets)
+        parts.extend(role.bullet_texts)
     for project in cv.projects:
         if project.description:
             parts.append(project.description)
-        parts.extend(project.bullets)
+        parts.extend(project.bullet_texts)
     for group in cv.skills:
         parts.extend(group.items)
     for item in cv.education:
@@ -1098,8 +1114,8 @@ def detect_keyword_stuffing(
 
     summary_words = _tokenize_words(cv.summary)
     bullet_texts = [
-        *[bullet for role in cv.experience for bullet in role.bullets],
-        *[bullet for project in cv.projects for bullet in project.bullets],
+        *[bullet for role in cv.experience for bullet in role.bullet_texts],
+        *[bullet for project in cv.projects for bullet in project.bullet_texts],
     ]
     bullets_words_list = [_tokenize_words(bullet) for bullet in bullet_texts]
     all_bullets_words = [word for b_words in bullets_words_list for word in b_words]
@@ -1374,6 +1390,559 @@ def detect_keyword_stuffing(
     )
 
 
+BASIC_SKILL_OVERSTATEMENT_TERMS = (
+    "experto",
+    "experta",
+    "expertos",
+    "expertas",
+    "expert",
+    "expertise",
+    "avanzado",
+    "avanzada",
+    "avanzados",
+    "avanzadas",
+    "advanced",
+    "arquitecto",
+    "arquitecta",
+    "architect",
+    "architected",
+    "lidero",
+    "lidere",
+    "liderar",
+    "liderando",
+    "liderazgo",
+    "led",
+    "spearheaded",
+    "headed",
+    "maestria",
+    "mastery",
+    "mastered",
+    "senior",
+    "sr",
+    "principal",
+    "staff",
+    "especialista",
+    "specialist",
+    "referente",
+    "authority",
+    "profundo",
+    "profunda",
+    "in-depth",
+    "deep expertise",
+    "dirigio",
+    "dirigi",
+    "mentoreo",
+    "mentoree",
+    "mentored",
+)
+
+BASIC_QUALIFIER_TERMS = (
+    "basico",
+    "basica",
+    "basicos",
+    "basicas",
+    "basic",
+    "basics",
+    "nociones",
+    "inicial",
+    "introductorio",
+    "introductoria",
+    "elementary",
+    "foundational",
+    "familiaridad",
+    "familiarity",
+    "fundamentos",
+)
+
+_CLAUSE_SPLIT_RE = re.compile(r"[.;!?\n]+")
+
+
+def _fold_accents(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", value)
+    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+
+
+def _tokenize_folded_words(text: str) -> list[str]:
+    folded = _fold_accents(unicodedata.normalize("NFKC", text)).casefold()
+    folded = re.sub(r"[^\w\s+#./-]", " ", folded)
+    tokens: list[str] = []
+    for raw in re.findall(r"[\w+#./-]+", folded):
+        cleaned = raw.strip(".,/-")
+        if cleaned:
+            tokens.append(cleaned)
+    return tokens
+
+
+def _phrase_spans(
+    tokens: list[str],
+    phrase_words: list[str],
+) -> list[tuple[int, int]]:
+    step = len(phrase_words)
+    if not step or step > len(tokens):
+        return []
+    spans: list[tuple[int, int]] = []
+    limit = len(tokens) - step + 1
+    for idx in range(limit):
+        if tokens[idx : idx + step] == phrase_words:
+            spans.append((idx, idx + step - 1))
+    return spans
+
+
+def _span_distance(a: tuple[int, int], b: tuple[int, int]) -> int:
+    if a[1] < b[0]:
+        return b[0] - a[1]
+    if b[1] < a[0]:
+        return a[0] - b[1]
+    return 0
+
+
+def _term_spans_in_tokens(
+    tokens: list[str],
+    terms: tuple[str, ...] | list[str],
+) -> list[tuple[str, tuple[int, int]]]:
+    found: list[tuple[str, tuple[int, int]]] = []
+    for term in terms:
+        phrase_words = _tokenize_folded_words(term)
+        if not phrase_words:
+            continue
+        for span in _phrase_spans(tokens, phrase_words):
+            found.append((term, span))
+    return found
+
+
+def _basic_skill_violations(
+    cv: TailoredCV,
+    normalized: NormalizedProfile,
+) -> list[str]:
+    basic_skills = [
+        skill
+        for skill in normalized.profile.skill_entries
+        if skill.proficiency == "basic"
+    ]
+    if not basic_skills:
+        return []
+
+    violations: list[str] = []
+    seen_messages: set[str] = set()
+
+    def _add_violation(msg: str) -> None:
+        if msg not in seen_messages:
+            seen_messages.add(msg)
+            violations.append(msg)
+
+    skill_terms_by_id: dict[str, list[str]] = {}
+    for skill in basic_skills:
+        key = skill.id or skill.name
+        terms = [skill.name, *skill.synonyms]
+        skill_terms_by_id[key] = [term for term in terms if term and term.strip()]
+
+    for group in cv.skills:
+        cat_tokens = _tokenize_folded_words(group.category)
+        cat_claims = _term_spans_in_tokens(cat_tokens, BASIC_SKILL_OVERSTATEMENT_TERMS)
+        cat_qualifiers = _term_spans_in_tokens(cat_tokens, BASIC_QUALIFIER_TERMS)
+
+        for skill in basic_skills:
+            terms = skill_terms_by_id[skill.id or skill.name]
+            group_has_basic_skill = (
+                skill.id is not None and skill.id in group.source_skill_ids
+            )
+            for item in group.items:
+                item_tokens = _tokenize_folded_words(item)
+                if not _term_spans_in_tokens(item_tokens, terms):
+                    continue
+                group_has_basic_skill = True
+                item_claims = _term_spans_in_tokens(
+                    item_tokens, BASIC_SKILL_OVERSTATEMENT_TERMS
+                )
+                item_qualifiers = _term_spans_in_tokens(
+                    item_tokens, BASIC_QUALIFIER_TERMS
+                )
+                if item_claims and not item_qualifiers:
+                    claim_label = item_claims[0][0]
+                    _add_violation(
+                        f"la skill '{skill.name}' tiene nivel 'basic' en el perfil y "
+                        f"no puede redactarse con afirmaciones de dominio avanzado o "
+                        f"liderazgo ('{claim_label}') en skills ('{item}')"
+                    )
+            if group_has_basic_skill and cat_claims and not cat_qualifiers:
+                claim_label = cat_claims[0][0]
+                _add_violation(
+                    f"la skill '{skill.name}' tiene nivel 'basic' en el perfil y "
+                    f"no puede incluirse bajo una categoría de dominio avanzado o "
+                    f"liderazgo ('{group.category}', término '{claim_label}')"
+                )
+
+    narrative_units: list[tuple[str, str, set[str]]] = []
+    if cv.summary.strip():
+        narrative_units.append(("el resumen", cv.summary, set(cv.summary_source_ids)))
+    for role in cv.experience:
+        loc = f"la experiencia '{role.company}'"
+        for b_idx, bullet in enumerate(role.bullets, start=1):
+            src_ids = (
+                set(bullet.source_ids) if isinstance(bullet, TailoredBullet) else set()
+            )
+            narrative_units.append(
+                (f"{loc} (bullet #{b_idx})", bullet_text(bullet), src_ids)
+            )
+    for project in cv.projects:
+        loc = f"el proyecto '{project.name}'"
+        if project.description and project.description.strip():
+            narrative_units.append((f"{loc} (descripción)", project.description, set()))
+        for b_idx, bullet in enumerate(project.bullets, start=1):
+            src_ids = (
+                set(bullet.source_ids) if isinstance(bullet, TailoredBullet) else set()
+            )
+            narrative_units.append(
+                (f"{loc} (bullet #{b_idx})", bullet_text(bullet), src_ids)
+            )
+
+    for location, text, unit_source_ids in narrative_units:
+        for clause in _CLAUSE_SPLIT_RE.split(text):
+            cleaned_clause = clause.strip()
+            if not cleaned_clause:
+                continue
+            tokens = _tokenize_folded_words(cleaned_clause)
+            if not tokens:
+                continue
+            claim_spans = _term_spans_in_tokens(tokens, BASIC_SKILL_OVERSTATEMENT_TERMS)
+            if not claim_spans:
+                continue
+            qualifier_spans = _term_spans_in_tokens(tokens, BASIC_QUALIFIER_TERMS)
+
+            for skill in basic_skills:
+                terms = skill_terms_by_id[skill.id or skill.name]
+                skill_spans = _term_spans_in_tokens(tokens, terms)
+                cites_basic_skill = bool(skill.id and skill.id in unit_source_ids)
+
+                if skill_spans:
+                    for _, s_span in skill_spans:
+                        has_basic_qualifier = any(
+                            _span_distance(s_span, q_span) <= 3
+                            for _, q_span in qualifier_spans
+                        )
+                        if has_basic_qualifier:
+                            continue
+                        for claim_term, c_span in claim_spans:
+                            if _span_distance(s_span, c_span) <= 7:
+                                _add_violation(
+                                    f"la skill '{skill.name}' tiene nivel 'basic' en "
+                                    f"el perfil y no puede redactarse con afirmaciones "
+                                    f"de dominio avanzado o liderazgo ('{claim_term}') "
+                                    f"en {location}"
+                                )
+                                break
+                elif cites_basic_skill and not qualifier_spans:
+                    claim_term = claim_spans[0][0]
+                    _add_violation(
+                        f"la skill '{skill.name}' tiene nivel 'basic' en el perfil y "
+                        f"no puede redactarse con afirmaciones de dominio avanzado o "
+                        f"liderazgo ('{claim_term}') en {location}"
+                    )
+
+    return violations
+
+
+def _match_profile_experience(
+    item: Any,
+    experiences: list[Any],
+) -> Any | None:
+    company = _normalize(item.company)
+    company_roles = [
+        role
+        for role in experiences
+        if company in _variants(role.company, role.company_en)
+    ]
+    title_roles = [
+        role
+        for role in company_roles
+        if _normalize(item.title) in _variants(role.title, role.title_en)
+    ]
+    if not title_roles:
+        return None
+    if getattr(item, "source_experience_id", None):
+        by_id = next(
+            (role for role in title_roles if role.id == item.source_experience_id),
+            None,
+        )
+        if by_id is not None:
+            return by_id
+    by_dates = next(
+        (
+            role
+            for role in title_roles
+            if not _mismatch(item.start, role.start) and not _mismatch(item.end, role.end)
+        ),
+        None,
+    )
+    return by_dates or title_roles[0]
+
+
+def _match_profile_project(
+    item: Any,
+    projects: list[Any],
+) -> Any | None:
+    name_matches = [
+        proj
+        for proj in projects
+        if _normalize(item.name) in _variants(proj.name, proj.name_en)
+    ]
+    if not name_matches:
+        return None
+    if getattr(item, "source_project_id", None):
+        by_id = next(
+            (proj for proj in name_matches if proj.id == item.source_project_id),
+            None,
+        )
+        if by_id is not None:
+            return by_id
+    return name_matches[0]
+
+
+def _collect_provenance_violations(
+    cv: TailoredCV,
+    profile: Profile | NormalizedProfile,
+    *,
+    schema: ResolvedSchema | None = None,
+    require_traceability: bool = False,
+) -> list[str]:
+    normalized = (
+        profile
+        if isinstance(profile, NormalizedProfile)
+        else normalize_profile(profile)
+    )
+    violations: list[str] = []
+
+    summary_enabled = schema is None or schema.has_section("summary")
+    for sid in cv.summary_source_ids:
+        if sid not in normalized.id_index:
+            violations.append(
+                f"source_id inexistente en summary_source_ids: '{sid}'"
+            )
+    if (
+        require_traceability
+        and summary_enabled
+        and cv.summary.strip()
+        and normalized.id_index
+        and not cv.summary_source_ids
+    ):
+        violations.append(
+            "el resumen debe citar al menos un source_id en summary_source_ids"
+        )
+
+    for item in cv.experience:
+        matched_role = _match_profile_experience(item, normalized.profile.experience)
+
+        if item.source_experience_id is not None:
+            src_exp = normalized.get(item.source_experience_id)
+            if src_exp is None:
+                violations.append(
+                    f"source_experience_id inexistente en experiencia "
+                    f"'{item.company}': '{item.source_experience_id}'"
+                )
+            elif src_exp.kind != "experience":
+                violations.append(
+                    f"source_experience_id '{item.source_experience_id}' en "
+                    f"experiencia '{item.company}' no corresponde a una experiencia"
+                )
+            elif (
+                matched_role is not None
+                and matched_role.id != item.source_experience_id
+            ):
+                violations.append(
+                    f"contaminación cruzada en experiencia '{item.company}': "
+                    f"source_experience_id '{item.source_experience_id}' pertenece "
+                    f"a otra experiencia"
+                )
+        elif require_traceability:
+            violations.append(
+                f"la experiencia '{item.company} - {item.title}' debe declarar "
+                f"source_experience_id"
+            )
+
+        owner_exp = matched_role
+        if owner_exp is None and item.source_experience_id is not None:
+            owner_exp = next(
+                (
+                    exp
+                    for exp in normalized.profile.experience
+                    if exp.id == item.source_experience_id
+                ),
+                None,
+            )
+
+        allowed_exp_ids: set[str] = set()
+        if owner_exp is not None:
+            if owner_exp.id:
+                allowed_exp_ids.add(owner_exp.id)
+            for resp in owner_exp.responsibilities:
+                if resp.id:
+                    allowed_exp_ids.add(resp.id)
+            for ach in owner_exp.achievements:
+                if ach.id:
+                    allowed_exp_ids.add(ach.id)
+
+        for b_idx, bullet in enumerate(item.bullets, start=1):
+            if not isinstance(bullet, TailoredBullet):
+                if require_traceability:
+                    violations.append(
+                        f"el bullet #{b_idx} de experiencia '{item.company}' debe "
+                        f"ser TailoredBullet con source_ids"
+                    )
+                continue
+
+            if require_traceability and not bullet.source_ids:
+                violations.append(
+                    f"el bullet #{b_idx} de experiencia '{item.company}' debe "
+                    f"citar al menos un source_id"
+                )
+
+            for sid in bullet.source_ids:
+                src_item = normalized.get(sid)
+                if src_item is None:
+                    violations.append(
+                        f"source_id inexistente en bullet #{b_idx} de "
+                        f"'{item.company}': '{sid}'"
+                    )
+                    continue
+                if owner_exp is not None and sid not in allowed_exp_ids:
+                    if src_item.kind == "experience" or (
+                        src_item.parent_id is not None
+                        and src_item.parent_id != owner_exp.id
+                    ):
+                        other_exp = (
+                            src_item.id
+                            if src_item.kind == "experience"
+                            else src_item.parent_id
+                        )
+                        violations.append(
+                            f"contaminación cruzada en experiencia '{item.company}' "
+                            f"({owner_exp.id}): el bullet #{b_idx} cita '{sid}' "
+                            f"perteneciente a '{other_exp}'"
+                        )
+                    else:
+                        violations.append(
+                            f"source_id '{sid}' en bullet #{b_idx} de "
+                            f"'{item.company}' ({owner_exp.id}) no pertenece a "
+                            f"esa experiencia"
+                        )
+
+    for item in cv.projects:
+        matched_proj = _match_profile_project(item, normalized.profile.projects)
+
+        if item.source_project_id is not None:
+            src_proj = normalized.get(item.source_project_id)
+            if src_proj is None:
+                violations.append(
+                    f"source_project_id inexistente en proyecto '{item.name}': "
+                    f"'{item.source_project_id}'"
+                )
+            elif src_proj.kind != "project":
+                violations.append(
+                    f"source_project_id '{item.source_project_id}' en proyecto "
+                    f"'{item.name}' no corresponde a un proyecto"
+                )
+            elif (
+                matched_proj is not None
+                and matched_proj.id != item.source_project_id
+            ):
+                violations.append(
+                    f"contaminación cruzada en proyecto '{item.name}': "
+                    f"source_project_id '{item.source_project_id}' pertenece a "
+                    f"otro proyecto"
+                )
+        elif require_traceability:
+            violations.append(
+                f"el proyecto '{item.name}' debe declarar source_project_id"
+            )
+
+        owner_proj_id = (
+            matched_proj.id
+            if matched_proj is not None
+            else item.source_project_id
+        )
+
+        for b_idx, bullet in enumerate(item.bullets, start=1):
+            if not isinstance(bullet, TailoredBullet):
+                if require_traceability:
+                    violations.append(
+                        f"el bullet #{b_idx} del proyecto '{item.name}' debe "
+                        f"ser TailoredBullet con source_ids"
+                    )
+                continue
+
+            if require_traceability and not bullet.source_ids:
+                violations.append(
+                    f"el bullet #{b_idx} del proyecto '{item.name}' debe citar "
+                    f"al menos un source_id"
+                )
+
+            for sid in bullet.source_ids:
+                src_item = normalized.get(sid)
+                if src_item is None:
+                    violations.append(
+                        f"source_id inexistente en bullet #{b_idx} del proyecto "
+                        f"'{item.name}': '{sid}'"
+                    )
+                    continue
+                if owner_proj_id is not None and sid != owner_proj_id:
+                    if src_item.kind == "skill" and any(
+                        skill.id == sid and owner_proj_id in skill.evidence_ids
+                        for skill in normalized.profile.skill_entries
+                    ):
+                        continue
+                    violations.append(
+                        f"contaminación cruzada en proyecto '{item.name}' "
+                        f"({owner_proj_id}): el bullet #{b_idx} cita '{sid}' "
+                        f"que no pertenece a ese proyecto"
+                    )
+
+    for group in cv.skills:
+        for sid in group.source_skill_ids:
+            src_skill = normalized.get(sid)
+            if src_skill is None:
+                violations.append(
+                    f"source_skill_id inexistente en grupo '{group.category}': '{sid}'"
+                )
+            elif src_skill.kind != "skill":
+                violations.append(
+                    f"source_skill_id '{sid}' en grupo '{group.category}' no "
+                    f"corresponde a una skill"
+                )
+        if (
+            require_traceability
+            and normalized.profile.skill_entries
+            and not group.source_skill_ids
+        ):
+            violations.append(
+                f"el grupo de skills '{group.category}' debe citar al menos un "
+                f"source_skill_id"
+            )
+
+    violations.extend(_basic_skill_violations(cv, normalized))
+    return violations
+
+
+def validate_provenance(
+    cv: TailoredCV,
+    profile: Profile | NormalizedProfile,
+    *,
+    schema: ResolvedSchema | None = None,
+    require_traceability: bool = False,
+) -> None:
+    """Valida procedencia por source_ids, aislamiento entre experiencias y skills básicas."""
+    violations = _collect_provenance_violations(
+        cv,
+        profile,
+        schema=schema,
+        require_traceability=require_traceability,
+    )
+    if violations:
+        detail = "\n".join(f"- {item}" for item in violations)
+        raise ProfileMismatchError(
+            "El CV no cumple las reglas de procedencia:\n" + detail
+        )
+
+
 def validate_against_profile(
     cv: TailoredCV,
     profile: Profile,
@@ -1383,6 +1952,8 @@ def validate_against_profile(
     schema: ResolvedSchema | None = None,
     keyword_analysis: KeywordAnalysis | None = None,
     match_report: MatchReport | None = None,
+    normalized_profile: NormalizedProfile | None = None,
+    require_traceability: bool = False,
 ) -> None:
     """Rechaza datos inventados, keywords missing/stuffing y gaps mal reportados."""
     effective_keywords = keyword_analysis or (
@@ -1413,15 +1984,28 @@ def validate_against_profile(
         if not company_roles:
             violations.append(f"empresa no presente en el perfil: '{item.company}'")
             continue
-        role = next(
-            (
-                role
-                for role in company_roles
-                if _normalize(item.title)
-                in _variants(role.title, role.title_en)
-            ),
-            None,
-        )
+        title_roles = [
+            role
+            for role in company_roles
+            if _normalize(item.title) in _variants(role.title, role.title_en)
+        ]
+        role = None
+        if title_roles:
+            if item.source_experience_id:
+                role = next(
+                    (r for r in title_roles if r.id == item.source_experience_id),
+                    None,
+                )
+            if role is None:
+                role = next(
+                    (
+                        r
+                        for r in title_roles
+                        if not _mismatch(item.start, r.start)
+                        and not _mismatch(item.end, r.end)
+                    ),
+                    title_roles[0],
+                )
         if role is None:
             violations.append(
                 f"título no coincide con el perfil para '{item.company}': '{item.title}'"
@@ -1662,6 +2246,14 @@ def validate_against_profile(
         profile=profile,
     )
     violations.extend(stuffing_report.violations)
+    violations.extend(
+        _collect_provenance_violations(
+            cv,
+            normalized_profile if normalized_profile is not None else profile,
+            schema=schema,
+            require_traceability=require_traceability,
+        )
+    )
 
     if violations:
         detail = "\n".join(f"- {item}" for item in violations)

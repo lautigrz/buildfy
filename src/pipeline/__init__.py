@@ -9,6 +9,19 @@ from src.pipeline.base import (
     save_stage_artifacts,
 )
 from src.pipeline.cache import DEFAULT_CACHE_ROOT, StageCache
+from src.pipeline.generator import (
+    GENERATOR_SCHEMA_VERSION,
+    GENERATOR_STAGE,
+    GENERATOR_TOOL_NAME,
+    CvGenerationOutput,
+    CvGenerator,
+    GeneratorError,
+    build_generator_system_prompt,
+    build_generator_user_prompt,
+    build_traceability_report,
+    generate_cv,
+    validate_provenance,
+)
 from src.pipeline.job_analyzer import (
     JOB_ANALYSIS_SCHEMA_VERSION,
     JOB_ANALYZER_STAGE,
@@ -41,10 +54,16 @@ from src.pipeline.models import StageMetrics, StageModelConfig, resolve_stage_mo
 __all__ = [
     "DEFAULT_CACHE_ROOT",
     "FitVerdict",
+    "GENERATOR_SCHEMA_VERSION",
+    "GENERATOR_STAGE",
+    "GENERATOR_TOOL_NAME",
     "JOB_ANALYSIS_SCHEMA_VERSION",
     "JOB_ANALYZER_STAGE",
     "JOB_ANALYZER_SYSTEM_PROMPT",
     "JOB_ANALYZER_TOOL_NAME",
+    "CvGenerationOutput",
+    "CvGenerator",
+    "GeneratorError",
     "JobAnalysis",
     "JobRequirement",
     "KeywordAnalysis",
@@ -64,11 +83,16 @@ __all__ = [
     "StageModelConfig",
     "StageResult",
     "analyze_job",
+    "build_generator_system_prompt",
+    "build_generator_user_prompt",
     "build_job_analyzer_prompt",
+    "build_traceability_report",
     "classify_keywords",
     "deterministic_prematch",
+    "generate_cv",
     "match_profile_to_job",
     "resolve_stage_model",
     "run_structured_stage",
     "save_stage_artifacts",
+    "validate_provenance",
 ]

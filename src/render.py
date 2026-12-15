@@ -58,12 +58,44 @@ def typst_available() -> bool:
     return importlib.util.find_spec("typst") is not None or shutil.which("typst") is not None
 
 
+def _flatten_bullet(bullet: Any) -> str:
+    if isinstance(bullet, str):
+        return bullet
+    if hasattr(bullet, "text") and isinstance(bullet.text, str):
+        return bullet.text
+    if isinstance(bullet, dict) and isinstance(bullet.get("text"), str):
+        return bullet["text"]
+    return str(bullet)
+
+
+def _serialize_for_typst(data: dict[str, Any]) -> dict[str, Any]:
+    """Serializa el payload para ``cv.typ`` aplanando ``TailoredBullet`` a texto plano."""
+    serialized = copy.deepcopy(data)
+    for section_key in ("experience", "projects"):
+        entries = serialized.get(section_key)
+        if not isinstance(entries, list):
+            continue
+        normalized_entries: list[Any] = []
+        for entry in entries:
+            if hasattr(entry, "model_dump"):
+                entry = entry.model_dump()
+            if isinstance(entry, dict) and isinstance(entry.get("bullets"), list):
+                entry = {
+                    **entry,
+                    "bullets": [_flatten_bullet(b) for b in entry["bullets"]],
+                }
+            normalized_entries.append(entry)
+        serialized[section_key] = normalized_entries
+    return serialized
+
+
 def _prepare_workdir(workdir: Path, template: Path, data: dict[str, Any]) -> Path:
     typ_file = workdir / TEMPLATE_NAME
     shutil.copyfile(template, typ_file)
     data_file = workdir / DATA_NAME
+    typst_data = _serialize_for_typst(data)
     data_file.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2),
+        json.dumps(typst_data, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
     return typ_file

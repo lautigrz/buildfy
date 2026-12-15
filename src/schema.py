@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from collections.abc import Mapping
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
@@ -211,18 +212,101 @@ class Profile(_StrictModel):
         return self
 
 
+def _clean_str_list(values: list[str]) -> list[str]:
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        item = raw.strip()
+        if item and item not in seen:
+            seen.add(item)
+            cleaned.append(item)
+    return cleaned
+
+
+def _clean_optional_id(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+class TailoredBullet(_StrictModel):
+    """Bullet redactado del CV con referencias a sus source_ids de origen."""
+
+    text: str
+    source_ids: list[str] = Field(default_factory=list)
+    keywords_used: list[str] = Field(default_factory=list)
+
+    @field_validator("text")
+    @classmethod
+    def _check_text(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("el texto del bullet no puede estar vacío")
+        return cleaned
+
+    @field_validator("source_ids", "keywords_used")
+    @classmethod
+    def _check_lists(cls, value: list[str]) -> list[str]:
+        return _clean_str_list(value)
+
+
+def bullet_text(bullet: str | TailoredBullet | Mapping[str, Any]) -> str:
+    """Devuelve el texto plano de un bullet (string o TailoredBullet)."""
+    if isinstance(bullet, str):
+        return bullet
+    if isinstance(bullet, TailoredBullet):
+        return bullet.text
+    if isinstance(bullet, Mapping) and isinstance(bullet.get("text"), str):
+        return bullet["text"]
+    return str(bullet)
+
+
+def bullet_source_ids(bullet: str | TailoredBullet | Mapping[str, Any]) -> list[str]:
+    """Devuelve los source_ids asociados a un bullet, o lista vacía si es string."""
+    if isinstance(bullet, TailoredBullet):
+        return list(bullet.source_ids)
+    if isinstance(bullet, Mapping):
+        raw_ids = bullet.get("source_ids")
+        if isinstance(raw_ids, list):
+            return _clean_str_list([str(item) for item in raw_ids])
+    return []
+
+
+def _clean_bullets(
+    value: list[str | TailoredBullet],
+) -> list[str | TailoredBullet]:
+    cleaned: list[str | TailoredBullet] = []
+    for bullet in value:
+        if isinstance(bullet, str):
+            stripped = bullet.strip()
+            if stripped:
+                cleaned.append(stripped)
+        else:
+            cleaned.append(bullet)
+    return cleaned
+
+
 class TailoredExperience(_StrictModel):
     company: str
     title: str
     start: str
     end: str | None = None
     location: str | None = None
-    bullets: list[str]
+    source_experience_id: str | None = None
+    bullets: list[str | TailoredBullet]
+
+    @field_validator("source_experience_id")
+    @classmethod
+    def _check_source_experience_id(cls, value: str | None) -> str | None:
+        return _clean_optional_id(value)
 
     @field_validator("bullets")
     @classmethod
-    def _check_bullets(cls, value: list[str]) -> list[str]:
-        cleaned = [bullet.strip() for bullet in value if bullet.strip()]
+    def _check_bullets(
+        cls, value: list[str | TailoredBullet]
+    ) -> list[str | TailoredBullet]:
+        cleaned = _clean_bullets(value)
         if not MIN_EXPERIENCE_BULLETS <= len(cleaned) <= MAX_EXPERIENCE_BULLETS:
             raise ValueError(
                 f"cada puesto debe tener entre {MIN_EXPERIENCE_BULLETS} y "
@@ -230,28 +314,45 @@ class TailoredExperience(_StrictModel):
             )
         return cleaned
 
+    @property
+    def bullet_texts(self) -> list[str]:
+        return [bullet_text(bullet) for bullet in self.bullets]
+
 
 class TailoredProject(_StrictModel):
     name: str
     description: str | None = None
     technologies: list[str] = Field(default_factory=list)
     link: str | None = None
-    bullets: list[str]
+    source_project_id: str | None = None
+    bullets: list[str | TailoredBullet]
+
+    @field_validator("source_project_id")
+    @classmethod
+    def _check_source_project_id(cls, value: str | None) -> str | None:
+        return _clean_optional_id(value)
 
     @field_validator("bullets")
     @classmethod
-    def _check_bullets(cls, value: list[str]) -> list[str]:
-        cleaned = [bullet.strip() for bullet in value if bullet.strip()]
+    def _check_bullets(
+        cls, value: list[str | TailoredBullet]
+    ) -> list[str | TailoredBullet]:
+        cleaned = _clean_bullets(value)
         if not 1 <= len(cleaned) <= MAX_PROJECT_BULLETS:
             raise ValueError(
                 f"cada proyecto debe tener entre 1 y {MAX_PROJECT_BULLETS} bullets"
             )
         return cleaned
 
+    @property
+    def bullet_texts(self) -> list[str]:
+        return [bullet_text(bullet) for bullet in self.bullets]
+
 
 class TailoredSkillGroup(_StrictModel):
     category: str
     items: list[str]
+    source_skill_ids: list[str] = Field(default_factory=list)
 
     @field_validator("items")
     @classmethod
@@ -265,6 +366,63 @@ class TailoredSkillGroup(_StrictModel):
                 f"(recibidos: {len(cleaned)})"
             )
         return cleaned
+
+    @field_validator("source_skill_ids")
+    @classmethod
+    def _check_source_skill_ids(cls, value: list[str]) -> list[str]:
+        return _clean_str_list(value)
+
+
+SkillGroup = TailoredSkillGroup
+
+
+class TraceabilitySource(_StrictModel):
+    """Referencia resuelta a una entidad del perfil normalizado de origen."""
+
+    id: str
+    kind: str
+    text: str
+    parent_id: str | None = None
+
+
+TraceabilitySection = Literal[
+    "summary",
+    "experience_bullet",
+    "project_bullet",
+    "skill_group",
+]
+
+
+class TraceabilityEntry(_StrictModel):
+    """Emparejamiento de un ítem del CV generado con sus fuentes en el CV madre."""
+
+    section: TraceabilitySection
+    item_label: str
+    generated_text: str
+    source_ids: list[str] = Field(default_factory=list)
+    parent_source_id: str | None = None
+    keywords_used: list[str] = Field(default_factory=list)
+    sources: list[TraceabilitySource] = Field(default_factory=list)
+
+
+class TraceabilityReport(_StrictModel):
+    """Reporte completo de trazabilidad entre el CV generado y el perfil normalizado."""
+
+    entries: list[TraceabilityEntry] = Field(default_factory=list)
+    cited_source_ids: list[str] = Field(default_factory=list)
+    missing_source_ids: list[str] = Field(default_factory=list)
+    untraced_items: list[str] = Field(default_factory=list)
+
+    @property
+    def all_traced(self) -> bool:
+        return not self.missing_source_ids and not self.untraced_items
+
+    @property
+    def total_entries(self) -> int:
+        return len(self.entries)
+
+    def by_section(self, section: TraceabilitySection) -> list[TraceabilityEntry]:
+        return [entry for entry in self.entries if entry.section == section]
 
 
 class CompanyBrief(_StrictModel):
@@ -320,6 +478,7 @@ class TailoredCV(_StrictModel):
         ),
         json_schema_extra={"maxLength": MAX_SUMMARY_CHARS},
     )
+    summary_source_ids: list[str] = Field(default_factory=list)
     experience: list[TailoredExperience] = Field(default_factory=list)
     projects: list[TailoredProject] = Field(default_factory=list)
     skills: list[TailoredSkillGroup] = Field(default_factory=list)
@@ -362,6 +521,11 @@ class TailoredCV(_StrictModel):
                 "Sintetizalo sin copiar summary_base completo."
             )
         return text
+
+    @field_validator("summary_source_ids")
+    @classmethod
+    def _check_summary_source_ids(cls, value: list[str]) -> list[str]:
+        return _clean_str_list(value)
 
     @field_validator("experience")
     @classmethod
