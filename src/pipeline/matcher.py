@@ -84,6 +84,7 @@ Reglas estrictas:
   - `"partial"`: cobertura incompleta, nivel básico o conocimiento sin evidencia práctica suficiente.
   - `"related_non_equivalent"`: el perfil posee algo del mismo ecosistema general pero NO equivalente al requisito (por ejemplo, AWS cuando piden GCP, MySQL cuando piden Snowflake, Docker cuando piden Kubernetes). No habilita reclamar el requisito faltante.
   - `"missing"`: no existe respaldo ni relación suficiente en el perfil.
+- En el campo `rationale`, redactá una explicación breve y legible para humanos usando los nombres de tecnologías, proyectos o experiencias del perfil. NUNCA incluyas IDs internos (`skill_*`, `proj_*`, `ach_*`, `resp_*`, `exp_*`, `edu_*`, `cert_*`, `lang_*`, `ref_*`, `req_*`); los IDs deben ir únicamente en `matched_source_ids` y `requirement_id`.
 - Devolvé `resolutions` usando exactamente el `requirement_id` de cada requisito pendiente."""
 
 
@@ -117,6 +118,75 @@ def _dedupe_casefold(values: list[str]) -> list[str]:
             seen.add(norm)
             result.append(cleaned)
     return result
+
+
+_INTERNAL_ID_RE = re.compile(
+    r"\b(?:skill|proj|ach|resp|exp|edu|cert|lang|ref|req)_[A-Za-z0-9_-]+\b"
+)
+
+
+def _truncate_label(text: str, max_len: int = 55) -> str:
+    cleaned = re.sub(r"\s+", " ", text).strip()
+    if len(cleaned) <= max_len:
+        return cleaned
+    return cleaned[: max_len - 1].rstrip() + "…"
+
+
+def _resolve_source_labels(
+    source_ids: list[str],
+    normalized: NormalizedProfile,
+) -> list[str]:
+    labels: list[str] = []
+    for sid in source_ids:
+        item = normalized.id_index.get(sid)
+        if item is None:
+            continue
+        label = _truncate_label(item.text)
+        if label:
+            labels.append(label)
+    return _dedupe_casefold(labels)
+
+
+def _format_evidence_summary(
+    source_ids: list[str],
+    normalized: NormalizedProfile,
+    *,
+    max_examples: int = 3,
+) -> str:
+    labels = _resolve_source_labels(source_ids, normalized)
+    if not labels:
+        return "evidencia del perfil"
+    if len(labels) == 1:
+        return labels[0]
+    examples = ", ".join(labels[:max_examples])
+    return f"{len(source_ids)} evidencias del perfil (ej. {examples})"
+
+
+def _sanitize_rationale(
+    rationale: str,
+    normalized: NormalizedProfile,
+    *,
+    req_by_id: Mapping[str, JobRequirement] | None = None,
+) -> str:
+    cleaned = rationale.strip()
+    if not cleaned:
+        return cleaned
+
+    def _replace_id(match: re.Match[str]) -> str:
+        token = match.group(0)
+        item = normalized.id_index.get(token)
+        if item is not None:
+            return _truncate_label(item.text)
+        if req_by_id is not None and token in req_by_id:
+            return _truncate_label(req_by_id[token].text)
+        if token.startswith("req_"):
+            return "el requisito"
+        return "el perfil"
+
+    sanitized = _INTERNAL_ID_RE.sub(_replace_id, cleaned)
+    sanitized = re.sub(r"\s{2,}", " ", sanitized).strip()
+    sanitized = re.sub(r"\s+([,.;:])", r"\1", sanitized)
+    return sanitized
 
 
 def _compile_term_pattern(term: str) -> re.Pattern[str] | None:
@@ -579,14 +649,16 @@ def deterministic_prematch(
         deduped_ids = _dedupe_strs(matched_ids)
 
         if overall_status == "direct":
+            evidence_summary = _format_evidence_summary(deduped_ids, normalized)
             rationale = (
                 f"Coincidencia directa con {', '.join(deduped_terms)} "
-                f"respaldada por {', '.join(deduped_ids)}."
+                f"respaldada por {evidence_summary}."
             )
         elif overall_status == "equivalent":
+            evidence_summary = _format_evidence_summary(deduped_ids, normalized)
             rationale = (
                 f"Coincidencia equivalente (sinónimo o concepto) para "
-                f"{', '.join(deduped_terms)} respaldada por {', '.join(deduped_ids)}."
+                f"{', '.join(deduped_terms)} respaldada por {evidence_summary}."
             )
         elif partial_coverage:
             rationale = (
@@ -708,6 +780,7 @@ def _sanitize_llm_resolutions(
         if res.status == "missing":
             valid_ids = []
 
+        req_by_id = {req.id: req for req in unresolved}
         allows_claim = res.status not in _NON_CLAIMABLE_STATUSES
         resolved_matches.append(
             RequirementMatch(
@@ -717,7 +790,9 @@ def _sanitize_llm_resolutions(
                 status=res.status,
                 matched_source_ids=valid_ids,
                 matched_terms=_dedupe_casefold(res.matched_terms),
-                rationale=res.rationale,
+                rationale=_sanitize_rationale(
+                    res.rationale, normalized, req_by_id=req_by_id
+                ),
                 resolved_by="llm",
                 allows_skill_claim=allows_claim,
             )
@@ -1028,7 +1103,10 @@ def _classify_single_keyword(
             category="equivalent",
             evidence_ids=_dedupe_strs(ev_ids),
             matched_terms=_dedupe_casefold(matched_terms),
-            rationale="Equivalente mediante sinónimo o concepto respaldado por evidence_ids.",
+            rationale=(
+                "Equivalente mediante sinónimo o concepto respaldado por "
+                f"{_format_evidence_summary(_dedupe_strs(ev_ids), normalized)}."
+            ),
         )
 
     for match in requirement_matches:
@@ -1039,14 +1117,24 @@ def _classify_single_keyword(
             continue
         req = req_by_id.get(match.requirement_id)
         if _keyword_matches_requirement(keyword, pattern, match, req):
+            deduped_valid_ids = _dedupe_strs(valid_ids)
+            evidence_summary = _format_evidence_summary(deduped_valid_ids, normalized)
+            if req is not None and req.text.strip():
+                req_label = _truncate_label(req.text, 60)
+                equiv_rationale = (
+                    f"Equivalencia funcional con el requisito «{req_label}» "
+                    f"respaldada por {evidence_summary}."
+                )
+            else:
+                equiv_rationale = (
+                    f"Equivalencia funcional respaldada por {evidence_summary}."
+                )
             return KeywordMatchDetail(
                 keyword=keyword,
                 category="equivalent",
-                evidence_ids=_dedupe_strs(valid_ids),
+                evidence_ids=deduped_valid_ids,
                 matched_terms=_dedupe_casefold(match.matched_terms),
-                rationale=(
-                    f"Equivalencia funcional respaldada por {match.requirement_id}."
-                ),
+                rationale=equiv_rationale,
             )
 
     for match in requirement_matches:

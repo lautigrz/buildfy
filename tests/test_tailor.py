@@ -975,3 +975,27 @@ def test_detect_keyword_stuffing_repetition_and_density(
     assert recovered == tailored_cv
     assert len(provider.calls) == 2
     assert "repetición excesiva" in provider.calls[1]["validation_error"]
+
+
+def test_detect_keyword_stuffing_allows_common_spanish_prose_words_and_warns_untracked(
+    profile: Profile, tailored_cv: TailoredCV, job_text: str
+) -> None:
+    prose_cv = tailored_cv.model_copy(deep=True)
+    prose_cv.summary = (
+        "Ingeniero de desarrollo de sistemas enfocado en el desarrollo de software "
+        "y desarrollo de servicios escalables con Python."
+    )
+    prose_report = detect_keyword_stuffing(prose_cv, profile=profile)
+    assert not prose_report.has_violations
+    assert prose_report.violations == []
+    validate_against_profile(prose_cv, profile, job_text)
+
+    untracked_cv = tailored_cv.model_copy(deep=True)
+    untracked_cv.summary = (
+        "Ingeniero enfocado en entregas de alto impacto, entregas continuas "
+        "y entregas confiables para fintech."
+    )
+    untracked_report = detect_keyword_stuffing(untracked_cv, profile=profile)
+    assert not untracked_report.has_violations
+    assert any("entregas" in w for w in untracked_report.warnings)
+    validate_against_profile(untracked_cv, profile, job_text)

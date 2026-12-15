@@ -950,10 +950,92 @@ _STUFFING_STOPWORDS = frozenset(
         "who",
         "will",
         "with",
+        "work",
         "y",
         "ya",
         "you",
         "your",
+        # Palabras comunes de prosa técnica/profesional (ES/EN) que no son keyword stuffing
+        "aplicacion",
+        "aplicaciones",
+        "application",
+        "applications",
+        "area",
+        "areas",
+        "base",
+        "bases",
+        "calidad",
+        "client",
+        "cliente",
+        "clientes",
+        "clients",
+        "code",
+        "codigo",
+        "data",
+        "datos",
+        "desarrollar",
+        "desarrollo",
+        "design",
+        "development",
+        "diseno",
+        "engineering",
+        "equipo",
+        "equipos",
+        "experience",
+        "experiencia",
+        "gestion",
+        "herramienta",
+        "herramientas",
+        "implementacion",
+        "implementation",
+        "ingenieria",
+        "level",
+        "management",
+        "nivel",
+        "plataforma",
+        "plataformas",
+        "platform",
+        "platforms",
+        "process",
+        "processes",
+        "proceso",
+        "procesos",
+        "product",
+        "producto",
+        "productos",
+        "products",
+        "project",
+        "projects",
+        "proyecto",
+        "proyectos",
+        "quality",
+        "service",
+        "services",
+        "servicio",
+        "servicios",
+        "sistema",
+        "sistemas",
+        "software",
+        "solucion",
+        "soluciones",
+        "solution",
+        "solutions",
+        "soporte",
+        "support",
+        "system",
+        "systems",
+        "team",
+        "teams",
+        "technologies",
+        "technology",
+        "tecnologia",
+        "tecnologias",
+        "tool",
+        "tools",
+        "trabajo",
+        "use",
+        "uso",
+        "web",
     }
 )
 
@@ -1083,14 +1165,14 @@ def _collect_tracked_terms(
 def _collect_term_counts(
     words: list[str],
     tracked_phrases: list[tuple[str, list[str]]],
-) -> dict[str, tuple[str, int, int]]:
-    """Mapea clave normalizada -> (etiqueta_display, longitud_en_palabras, conteo)."""
-    counts: dict[str, tuple[str, int, int]] = {}
+) -> dict[str, tuple[str, int, int, bool]]:
+    """Mapea clave normalizada -> (etiqueta_display, longitud_en_palabras, conteo, es_rastreado)."""
+    counts: dict[str, tuple[str, int, int, bool]] = {}
     for display, phrase_words in tracked_phrases:
         norm_key = " ".join(phrase_words)
         cnt = _count_phrase_in_words(words, phrase_words)
         if cnt > 0:
-            counts[norm_key] = (display, len(phrase_words), cnt)
+            counts[norm_key] = (display, len(phrase_words), cnt, True)
 
     token_freq = Counter(words)
     for token, cnt in token_freq.items():
@@ -1098,7 +1180,7 @@ def _collect_term_counts(
             continue
         if len(token) < 3 or token.isdigit() or token in _STUFFING_STOPWORDS:
             continue
-        counts[token] = (token, 1, cnt)
+        counts[token] = (token, 1, cnt, False)
     return counts
 
 
@@ -1132,8 +1214,11 @@ def detect_keyword_stuffing(
     # 1. Repetición y densidad por término en resumen
     summary_counts = _collect_term_counts(summary_words, tracked_phrases)
     summary_len = len(summary_words)
-    for _, (display, word_len, cnt) in summary_counts.items():
+    for _, (display, word_len, cnt, is_tracked) in summary_counts.items():
         density = (cnt * word_len) / summary_len if summary_len else 0.0
+        severity: Literal["warning", "violation"] = (
+            "violation" if is_tracked else "warning"
+        )
         if cnt > MAX_SUMMARY_TERM_REPETITIONS:
             _add_alert(
                 KeywordStuffingAlert(
@@ -1142,7 +1227,7 @@ def detect_keyword_stuffing(
                     term=display,
                     count=cnt,
                     density=round(density, 4),
-                    severity="violation",
+                    severity=severity,
                     message=(
                         f"repetición excesiva en resumen: '{display}' aparece {cnt} veces "
                         f"(máximo {MAX_SUMMARY_TERM_REPETITIONS})"
@@ -1161,7 +1246,7 @@ def detect_keyword_stuffing(
                     term=display,
                     count=cnt,
                     density=round(density, 4),
-                    severity="violation",
+                    severity=severity,
                     message=(
                         f"densidad excesiva en resumen para '{display}': "
                         f"{density:.0%} ({cnt} apariciones en {summary_len} palabras)"
@@ -1173,8 +1258,9 @@ def detect_keyword_stuffing(
     for bullet_idx, b_words in enumerate(bullets_words_list, start=1):
         b_len = len(b_words)
         b_counts = _collect_term_counts(b_words, tracked_phrases)
-        for _, (display, word_len, cnt) in b_counts.items():
+        for _, (display, word_len, cnt, is_tracked) in b_counts.items():
             density = (cnt * word_len) / b_len if b_len else 0.0
+            severity = "violation" if is_tracked else "warning"
             if cnt > MAX_BULLET_TERM_REPETITIONS:
                 _add_alert(
                     KeywordStuffingAlert(
@@ -1183,7 +1269,7 @@ def detect_keyword_stuffing(
                         term=display,
                         count=cnt,
                         density=round(density, 4),
-                        severity="violation",
+                        severity=severity,
                         message=(
                             f"repetición excesiva en bullet #{bullet_idx}: '{display}' "
                             f"aparece {cnt} veces (máximo {MAX_BULLET_TERM_REPETITIONS})"
@@ -1202,7 +1288,7 @@ def detect_keyword_stuffing(
                         term=display,
                         count=cnt,
                         density=round(density, 4),
-                        severity="violation",
+                        severity=severity,
                         message=(
                             f"densidad excesiva en bullet #{bullet_idx} para '{display}': "
                             f"{density:.0%} ({cnt} apariciones en {b_len} palabras)"
@@ -1233,12 +1319,13 @@ def detect_keyword_stuffing(
     narrative_counts = _collect_term_counts(narrative_words, tracked_phrases)
     narrative_len = len(narrative_words)
     term_counts_out: dict[str, int] = {}
-    for _, (display, word_len, cnt) in sorted(
+    for _, (display, word_len, cnt, is_tracked) in sorted(
         narrative_counts.items(),
         key=lambda item: (-item[1][2], item[1][0].casefold()),
     ):
         term_counts_out[display] = cnt
         density = (cnt * word_len) / narrative_len if narrative_len else 0.0
+        severity = "violation" if is_tracked else "warning"
         if cnt > MAX_TOTAL_NARRATIVE_TERM_REPETITIONS:
             _add_alert(
                 KeywordStuffingAlert(
@@ -1247,7 +1334,7 @@ def detect_keyword_stuffing(
                     term=display,
                     count=cnt,
                     density=round(density, 4),
-                    severity="violation",
+                    severity=severity,
                     message=(
                         f"repetición excesiva en resumen y bullets (keyword stuffing): "
                         f"'{display}' aparece {cnt} veces "
@@ -1267,7 +1354,7 @@ def detect_keyword_stuffing(
                     term=display,
                     count=cnt,
                     density=round(density, 4),
-                    severity="violation",
+                    severity=severity,
                     message=(
                         f"densidad excesiva en resumen y bullets para '{display}': "
                         f"{density:.0%} ({cnt} apariciones en {narrative_len} palabras)"

@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from datetime import date
 from typing import Any, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from src.ats import AtsReport, Check, _check_text_health
 from src.cv_schemas import SECTION_KEYS, ResolvedSchema, resolve_schema
@@ -204,6 +204,33 @@ class _AuditLLMOutput(_StrictModel):
     issues: list[AuditIssue] = Field(default_factory=list)
     summary: str
     recommendations: list[str] = Field(default_factory=list, max_length=6)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _dedupe_and_truncate_recommendations(cls, data: Any) -> Any:
+        if not isinstance(data, Mapping):
+            return data
+        raw_recs = data.get("recommendations")
+        if not isinstance(raw_recs, list):
+            return data
+        seen: set[str] = set()
+        cleaned_recs: list[Any] = []
+        for item in raw_recs:
+            if not isinstance(item, str):
+                cleaned_recs.append(item)
+                if len(cleaned_recs) >= 6:
+                    break
+                continue
+            stripped = item.strip()
+            key = stripped.casefold()
+            if stripped and key not in seen:
+                seen.add(key)
+                cleaned_recs.append(stripped)
+                if len(cleaned_recs) >= 6:
+                    break
+        normalized = dict(data)
+        normalized["recommendations"] = cleaned_recs
+        return normalized
 
     @field_validator("summary")
     @classmethod
