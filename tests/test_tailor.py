@@ -4,14 +4,23 @@ from typing import Any
 
 import pytest
 
+from src.pipeline.matcher import (
+    KeywordAnalysis,
+    KeywordMatchDetail,
+    MatchReport,
+    ScoreBreakdown,
+    SelectionPlan,
+)
 from src.providers import ProviderError, ProviderOutputError
 from src.schema import CompanyBrief, Profile, TailoredCV
 from src.tailor import (
     SYSTEM_PROMPT,
+    KeywordStuffingReport,
     ProfileMismatchError,
     TailorError,
     _fallback_summary,
     build_user_prompt,
+    detect_keyword_stuffing,
     filter_keywords_to_cv,
     tailor_cv,
     validate_against_profile,
@@ -313,7 +322,13 @@ def test_tailor_clamps_long_summary_on_final_attempt(
 ) -> None:
     data = tailored_cv.model_dump()
     data["summary"] = (
-        "Backend engineer with 7 years of experience building Python services. " * 9
+        "Backend engineer with 7 years of experience building Python services. "
+        "Focused on resilient API design, automated testing, and clean service boundaries. "
+        "Experienced in debugging production incidents and improving system reliability. "
+        "Collaborated closely with product managers and frontend engineers on delivery. "
+        "Maintained clear technical documentation and pragmatic code review practices. "
+        "Designed modular data access layers and background workers for core workflows. "
+        "Committed to measurable performance, observability, and maintainable software."
     )
     provider = FakeProvider([data, data])
 
@@ -776,3 +791,187 @@ def test_tailor_passes_company_context_to_provider(
 
     assert "<empresa>" in provider.calls[0]["user_prompt"]
     assert "Acme" in provider.calls[0]["user_prompt"]
+
+
+def test_build_user_prompt_injects_keyword_taxonomy_rules(
+    profile: Profile, job_text: str
+) -> None:
+    ka = KeywordAnalysis(
+        exact=["Python", "PostgreSQL"],
+        equivalent=["relational db"],
+        semantic=["GCP"],
+        missing=["Kubernetes", "Rust"],
+        details=[
+            KeywordMatchDetail(
+                keyword="relational db",
+                category="equivalent",
+                evidence_ids=["proj_api"],
+            )
+        ],
+    )
+    report = MatchReport(
+        profile_fit_score=75,
+        fit_verdict="alto",
+        requirement_matches=[],
+        breakdown=ScoreBreakdown(
+            must_have_ratio=0.8,
+            nice_to_have_ratio=0.5,
+            keyword_coverage_ratio=0.6,
+        ),
+        selection_plan=SelectionPlan(),
+        keyword_analysis=ka,
+    )
+
+    prompt_no_ka = build_user_prompt(job_text, profile)
+    assert "<taxonomia_keywords>" not in prompt_no_ka
+
+    prompt_with_ka = build_user_prompt(job_text, profile, keyword_analysis=ka)
+    prompt_with_report = build_user_prompt(job_text, profile, match_report=report)
+    assert prompt_with_ka == prompt_with_report
+    assert "<taxonomia_keywords>" in prompt_with_ka
+    assert "Exactas (`exact`)" in prompt_with_ka
+    assert "Python, PostgreSQL" in prompt_with_ka
+    assert "relational db [evidence_ids: proj_api]" in prompt_with_ka
+    assert "Semánticas (`semantic`) — USAR SOLO COMO CONTEXTO" in prompt_with_ka
+    assert "GCP" in prompt_with_ka
+    assert "Faltantes (`missing`) — SIN EVIDENCIA" in prompt_with_ka
+    assert "Kubernetes, Rust" in prompt_with_ka
+    assert "Anti-stuffing" in prompt_with_ka
+
+
+def test_validate_blocks_missing_keywords_in_cv_and_allows_in_gaps(
+    profile: Profile, tailored_cv: TailoredCV, job_text: str
+) -> None:
+    ka = KeywordAnalysis(
+        exact=["Python", "FastAPI"],
+        missing=["Terraform", "Go"],
+    )
+
+    # `Terraform` solo en `gaps` (y fuera del cuerpo del CV) pasa sin error.
+    clean_cv = tailored_cv.model_copy(deep=True)
+    validate_against_profile(clean_cv, profile, job_text, keyword_analysis=ka)
+
+    # Si aparece una keyword `missing` en el texto del CV (incluso aunque no esté en gaps),
+    # `validate_against_profile` debe bloquearla.
+    leaked_in_bullet = tailored_cv.model_copy(deep=True)
+    leaked_in_bullet.experience[0].bullets[0] += " Managed cloud services with Go."
+    with pytest.raises(ProfileMismatchError, match="keyword sin evidencia.*Go"):
+        validate_against_profile(
+            leaked_in_bullet, profile, job_text, keyword_analysis=ka
+        )
+
+    # Si aparece en ats_keywords_matched también debe bloquearse.
+    leaked_in_kw = tailored_cv.model_copy(deep=True)
+    leaked_in_kw.ats_keywords_matched = [*leaked_in_kw.ats_keywords_matched, "Go"]
+    with pytest.raises(ProfileMismatchError, match="missing"):
+        validate_against_profile(leaked_in_kw, profile, job_text, keyword_analysis=ka)
+
+    # En tailor_cv reintenta informando la violación de taxonomy y acepta el segundo intento limpio.
+    provider = FakeProvider([leaked_in_bullet.model_dump(), clean_cv.model_dump()])
+    result = tailor_cv(job_text, profile, client=provider, keyword_analysis=ka)
+    assert result == clean_cv
+    assert len(provider.calls) == 2
+    assert "<taxonomia_keywords>" in provider.calls[0]["user_prompt"]
+    assert "missing" in provider.calls[1]["validation_error"]
+
+
+def test_validate_blocks_semantic_keywords_claimed_as_skills(
+    profile: Profile, tailored_cv: TailoredCV, job_text: str
+) -> None:
+    ka = KeywordAnalysis(exact=["Python"], semantic=["GCP"])
+
+    bad_skill = tailored_cv.model_copy(deep=True)
+    bad_skill.skills[2].items = [*bad_skill.skills[2].items, "GCP"]
+    with pytest.raises(ProfileMismatchError, match="semántica"):
+        validate_against_profile(bad_skill, profile, job_text, keyword_analysis=ka)
+
+    bad_proj = tailored_cv.model_copy(deep=True)
+    bad_proj.projects[0].technologies = [*bad_proj.projects[0].technologies, "GCP"]
+    with pytest.raises(ProfileMismatchError, match="semántica"):
+        validate_against_profile(bad_proj, profile, job_text, keyword_analysis=ka)
+
+
+def test_detect_keyword_stuffing_repetition_and_density(
+    profile: Profile, tailored_cv: TailoredCV, job_text: str
+) -> None:
+    clean_report = detect_keyword_stuffing(tailored_cv, profile=profile)
+    assert isinstance(clean_report, KeywordStuffingReport)
+    assert not clean_report.has_violations
+    assert clean_report.violations == []
+
+    # 1) Repetición excesiva en resumen (conteo > 2).
+    summary_rep = tailored_cv.model_copy(deep=True)
+    summary_rep.summary = (
+        "Backend engineer building Python APIs, scaling Python services, "
+        "and maintaining Python backends for teams."
+    )
+    rep_report = detect_keyword_stuffing(summary_rep, profile=profile)
+    assert rep_report.has_violations
+    assert any("resumen" in v and "Python" in v for v in rep_report.violations)
+    with pytest.raises(ProfileMismatchError, match="repetición excesiva en resumen"):
+        validate_against_profile(summary_rep, profile, job_text)
+
+    # 2) Densidad excesiva de un término en resumen (2 veces en 12 palabras -> 16.7% > 10%).
+    summary_dense = tailored_cv.model_copy(deep=True)
+    summary_dense.summary = (
+        "Backend engineer building Python services and delivering Python backends for fintech."
+    )
+    dense_report = detect_keyword_stuffing(summary_dense, profile=profile)
+    assert dense_report.has_violations
+    assert any("densidad excesiva en resumen" in v for v in dense_report.violations)
+    with pytest.raises(ProfileMismatchError, match="densidad excesiva en resumen"):
+        validate_against_profile(summary_dense, profile, job_text)
+
+    # 3) Repetición excesiva en un mismo bullet (conteo > 2).
+    bullet_rep = tailored_cv.model_copy(deep=True)
+    bullet_rep.experience[0].bullets[0] = (
+        "Built Python services, tested Python modules, and deployed Python workers."
+    )
+    bullet_report = detect_keyword_stuffing(bullet_rep, profile=profile)
+    assert bullet_report.has_violations
+    assert any("bullet #1" in v and "Python" in v for v in bullet_report.violations)
+    with pytest.raises(ProfileMismatchError, match="bullet #1"):
+        validate_against_profile(bullet_rep, profile, job_text)
+
+    # 4) Densidad global de keywords en resumen (> 40% de palabras cubiertas por keywords).
+    ka = KeywordAnalysis(
+        exact=["Python", "FastAPI", "PostgreSQL", "Redis", "AWS", "Docker"]
+    )
+    global_dense = tailored_cv.model_copy(deep=True)
+    global_dense.summary = (
+        "Backend engineer using Python, FastAPI, PostgreSQL, Redis, AWS and Docker."
+    )
+    global_report = detect_keyword_stuffing(
+        global_dense, keyword_analysis=ka, profile=profile
+    )
+    assert global_report.has_violations
+    assert global_report.summary_keyword_density > 0.40
+    assert any("densidad global de keywords" in v for v in global_report.violations)
+
+    # 5) Saturación de keywords en un único bullet (> 60% keywords).
+    bullet_packed = tailored_cv.model_copy(deep=True)
+    bullet_packed.experience[0].bullets[0] = (
+        "Stack: Python, FastAPI, PostgreSQL, Redis, AWS, Docker."
+    )
+    packed_report = detect_keyword_stuffing(
+        bullet_packed, keyword_analysis=ka, profile=profile
+    )
+    assert packed_report.has_violations
+    assert any("saturación de keywords" in v for v in packed_report.violations)
+
+    # 6) Repetición moderada (4 apariciones en narrativa amplia) genera warning sin violación.
+    moderate = tailored_cv.model_copy(deep=True)
+    moderate.experience[0].bullets[0] = (
+        "Led the Python migration of a monolithic Django service to FastAPI microservices, "
+        "cutting p95 latency by 38% and unblocking 3 backend engineers."
+    )
+    moderate_report = detect_keyword_stuffing(moderate, profile=profile)
+    assert not moderate_report.has_violations
+    assert any("alerta de repetición moderada" in w for w in moderate_report.warnings)
+
+    # 7) Integración con tailor_cv: rechaza stuffing en intento 1 y acepta el intento 2 corregido.
+    provider = FakeProvider([summary_rep.model_dump(), tailored_cv.model_dump()])
+    recovered = tailor_cv(job_text, profile, client=provider)
+    assert recovered == tailored_cv
+    assert len(provider.calls) == 2
+    assert "repetición excesiva" in provider.calls[1]["validation_error"]

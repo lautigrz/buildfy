@@ -1,0 +1,25 @@
+# Registro de tarea: [F3.2] Taxonomía de keywords ATS en 4 categorías y detector anti-stuffing
+
+- **Qué se hizo:**
+  - Se definió `KeywordAnalysis` (junto con `KeywordCategory` y `KeywordMatchDetail` como `_StrictModel`) y la función determinística `classify_keywords` en `src/pipeline/matcher.py`, clasificando las keywords de `JobAnalysis` en 4 categorías mutuamente excluyentes:
+    - `exact`: coincidencia directa en el perfil de origen (`summary_base`, experiencia, proyectos, educación, certificaciones, idiomas o nombre exacto de skill).
+    - `equivalent`: sinónimo, concepto o equivalencia funcional respaldada por `evidence_ids` válidos en `NormalizedProfile`.
+    - `semantic`: relación contextual sin equivalencia directa (`related_non_equivalent`, cobertura parcial contextual o sinónimo sin `evidence_ids` prácticos), restringida a contexto y bloqueada como skill.
+    - `missing`: sin evidencia en el perfil, bloqueada en el CV generado y reportada en brechas.
+  - Se integró `keyword_analysis: KeywordAnalysis` en `MatchReport` con valor por defecto seguro (`Field(default_factory=KeywordAnalysis)`) para mantener compatibilidad retroactiva con callers/fixtures y relleno determinístico ante entradas de caché legadas.
+  - Se actualizó `src/tailor.py` para:
+    - Inyectar el bloque `<taxonomia_keywords>` en `build_user_prompt` (y propagarlo desde `tailor_cv`) cuando se provee `keyword_analysis` o `match_report`.
+    - Reforzar `validate_against_profile` (con parámetros opcionales `keyword_analysis` y `match_report`) para rechazar cualquier keyword `missing` en el CV generado y bloquear keywords `semantic` reclamadas como skills o tecnologías de proyecto.
+    - Implementar el detector determinístico anti-*keyword stuffing* (`detect_keyword_stuffing`, `KeywordStuffingReport`, `KeywordStuffingAlert`) con umbrales de repetición por término y densidad en resumen y bullets, integrado en `validate_against_profile`.
+  - Se agregaron pruebas unitarias en `tests/test_matcher.py` y `tests/test_tailor.py` cubriendo las 4 categorías, compatibilidad retroactiva y caché legado, bloqueo de `missing`/`semantic`, inyección de taxonomía en prompt y detección/rechazo anti-stuffing por conteo y densidad.
+- **Quién la realizó:** Subagente `F3.2 Keyword Taxonomy Engineer`.
+- **Qué modelo realizó el cambio:** `Gemini 4 Neon (Medium)`.
+- **Qué cambios aplicó:**
+  - Modificado: `src/pipeline/matcher.py` (`KeywordCategory`, `KeywordMatchDetail`, `KeywordAnalysis`, `classify_keywords`, `MatchReport.keyword_analysis`, `match_profile_to_job`).
+  - Modificado: `src/pipeline/__init__.py` (re-exportación de `KeywordAnalysis`, `KeywordCategory`, `KeywordMatchDetail`, `classify_keywords`).
+  - Modificado: `src/tailor.py` (`detect_keyword_stuffing`, `KeywordStuffingReport`, `KeywordStuffingAlert`, `_keyword_taxonomy_context`, `build_user_prompt`, `validate_against_profile`, `tailor_cv`, `_BASE_SYSTEM_RULES`).
+  - Modificado: `tests/test_matcher.py` (tests de clasificación en 4 categorías, requisito de `evidence_ids` y compatibilidad retroactiva/caché legado).
+  - Modificado: `tests/test_tailor.py` (tests de prompt con taxonomía, bloqueo de `missing`/`semantic`, detección/rechazo anti-stuffing y actualización de resumen sintético largo en `test_tailor_clamps_long_summary_on_final_attempt`).
+  - Creado: `docs/tasks/2026-12-15_12-45_f3-2-keyword-taxonomy_subagent.md`.
+  - Verificación ejecutada: `e:\workspace-python\buildfy\.venv\Scripts\python.exe -m pytest` (`233 passed in 8.59s`).
+- **Cuánto tardó:** ~8 minutos (2026-12-15 12:37 - 12:45 -03:00).

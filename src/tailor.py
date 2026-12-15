@@ -5,12 +5,14 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
+from collections import Counter
 from datetime import date
 from typing import Literal
 
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
 from src.cv_schemas import SECTION_KEYS, ResolvedSchema, resolve_schema
+from src.pipeline.matcher import KeywordAnalysis, MatchReport
 from src.providers import (
     DEFAULT_MODELS,
     LLMProvider,
@@ -29,6 +31,7 @@ from src.schema import (
     CompanyBrief,
     Profile,
     TailoredCV,
+    _StrictModel,
 )
 
 MAX_ATTEMPTS = 2
@@ -77,6 +80,8 @@ Reglas de redacción:
   por el perfil) o quitála de la lista.
 - Todo requisito del puesto que no esté respaldado por el perfil va en gaps.
   Nunca lo incluyas en el CV.
+- Evitá el keyword stuffing: incorporá las palabras clave de forma natural sin
+  repetir artificialmente el mismo término ni saturar el resumen o los bullets.
 - Si el prompt incluye un bloque <empresa>, usalo solo para elegir el ángulo
   del resumen y explicar por qué el candidato aporta a esa empresa. No
   atribuyas al candidato hechos, logros, métricas, tecnologías ni experiencia
@@ -741,6 +746,634 @@ def _mismatch_variants(cv_value: str | None, allowed: set[str]) -> bool:
     return _normalize(cv_value) not in allowed
 
 
+MAX_SUMMARY_TERM_REPETITIONS = 2
+MAX_BULLET_TERM_REPETITIONS = 2
+MAX_TOTAL_NARRATIVE_TERM_REPETITIONS = 5
+MAX_SUMMARY_TERM_DENSITY = 0.10
+MAX_BULLET_TERM_DENSITY = 0.18
+MAX_NARRATIVE_TERM_DENSITY = 0.08
+MAX_SUMMARY_KEYWORD_DENSITY = 0.40
+MAX_BULLETS_KEYWORD_DENSITY = 0.35
+MAX_SINGLE_BULLET_KEYWORD_DENSITY = 0.60
+MIN_WORDS_FOR_TERM_DENSITY = 8
+MIN_WORDS_FOR_NARRATIVE_DENSITY = 20
+MIN_WORDS_FOR_AGGREGATE_DENSITY = 10
+
+_STUFFING_STOPWORDS = frozenset(
+    {
+        "a",
+        "al",
+        "algo",
+        "an",
+        "and",
+        "ante",
+        "any",
+        "are",
+        "as",
+        "asi",
+        "así",
+        "at",
+        "be",
+        "because",
+        "been",
+        "before",
+        "between",
+        "both",
+        "but",
+        "by",
+        "can",
+        "como",
+        "con",
+        "contra",
+        "could",
+        "de",
+        "del",
+        "desde",
+        "did",
+        "do",
+        "does",
+        "donde",
+        "durante",
+        "during",
+        "e",
+        "each",
+        "el",
+        "ella",
+        "ellas",
+        "ellos",
+        "en",
+        "entre",
+        "era",
+        "es",
+        "esa",
+        "esas",
+        "ese",
+        "esos",
+        "esta",
+        "estaban",
+        "estado",
+        "estamos",
+        "estan",
+        "están",
+        "estar",
+        "estas",
+        "este",
+        "esto",
+        "estos",
+        "for",
+        "from",
+        "fue",
+        "fueron",
+        "ha",
+        "had",
+        "han",
+        "has",
+        "hasta",
+        "have",
+        "having",
+        "hay",
+        "how",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "la",
+        "las",
+        "le",
+        "les",
+        "lo",
+        "los",
+        "mas",
+        "más",
+        "me",
+        "mi",
+        "mis",
+        "more",
+        "most",
+        "my",
+        "ni",
+        "no",
+        "nos",
+        "not",
+        "o",
+        "of",
+        "on",
+        "only",
+        "or",
+        "other",
+        "otra",
+        "otras",
+        "otro",
+        "otros",
+        "our",
+        "out",
+        "over",
+        "para",
+        "pero",
+        "por",
+        "porque",
+        "que",
+        "qué",
+        "se",
+        "sea",
+        "ser",
+        "she",
+        "should",
+        "si",
+        "sí",
+        "sido",
+        "sin",
+        "so",
+        "sobre",
+        "some",
+        "son",
+        "soy",
+        "su",
+        "such",
+        "sus",
+        "tambien",
+        "también",
+        "than",
+        "that",
+        "the",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "those",
+        "through",
+        "to",
+        "todas",
+        "todo",
+        "todos",
+        "tu",
+        "tus",
+        "un",
+        "una",
+        "unas",
+        "under",
+        "uno",
+        "unos",
+        "using",
+        "via",
+        "was",
+        "we",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "while",
+        "who",
+        "will",
+        "with",
+        "y",
+        "ya",
+        "you",
+        "your",
+    }
+)
+
+
+class KeywordStuffingAlert(_StrictModel):
+    """Alerta o violación puntual detectada por el analizador anti-stuffing."""
+
+    kind: Literal["repetition", "density"]
+    scope: Literal["summary", "bullet", "narrative"]
+    term: str | None = None
+    count: int = 0
+    density: float = 0.0
+    severity: Literal["warning", "violation"] = "violation"
+    message: str
+
+
+class KeywordStuffingReport(_StrictModel):
+    """Resultado determinístico del detector anti-keyword stuffing."""
+
+    alerts: list[KeywordStuffingAlert] = Field(default_factory=list)
+    violations: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    summary_keyword_density: float = 0.0
+    bullets_keyword_density: float = 0.0
+    term_counts: dict[str, int] = Field(default_factory=dict)
+
+    @property
+    def has_violations(self) -> bool:
+        return bool(self.violations)
+
+
+def _tokenize_words(text: str) -> list[str]:
+    if not text or not text.strip():
+        return []
+    tokens: list[str] = []
+    for raw in re.findall(r"[\w+#./-]+", _normalize(text)):
+        cleaned = raw.strip(".,/-")
+        if cleaned:
+            tokens.append(cleaned)
+    return tokens
+
+
+def _count_phrase_in_words(words: list[str], phrase_words: list[str]) -> int:
+    if not words or not phrase_words or len(phrase_words) > len(words):
+        return 0
+    step = len(phrase_words)
+    count = 0
+    idx = 0
+    limit = len(words) - step + 1
+    while idx < limit:
+        if words[idx : idx + step] == phrase_words:
+            count += 1
+            idx += step
+        else:
+            idx += 1
+    return count
+
+
+def _covered_keyword_indices(
+    words: list[str],
+    tracked_phrases: list[tuple[str, list[str]]],
+) -> tuple[set[int], int]:
+    covered: set[int] = set()
+    hits = 0
+    for _, phrase_words in tracked_phrases:
+        step = len(phrase_words)
+        if not step or step > len(words):
+            continue
+        idx = 0
+        limit = len(words) - step + 1
+        while idx < limit:
+            if words[idx : idx + step] == phrase_words:
+                span = range(idx, idx + step)
+                if not any(pos in covered for pos in span):
+                    covered.update(span)
+                    hits += 1
+                idx += step
+            else:
+                idx += 1
+    return covered, hits
+
+
+def _collect_tracked_terms(
+    cv: TailoredCV,
+    keyword_analysis: KeywordAnalysis | None,
+    profile: Profile | None,
+) -> list[tuple[str, list[str]]]:
+    raw_terms: list[str] = list(cv.ats_keywords_matched)
+    for group in cv.skills:
+        raw_terms.extend(group.items)
+    for project in cv.projects:
+        raw_terms.extend(project.technologies)
+    if keyword_analysis is not None:
+        raw_terms.extend(keyword_analysis.exact)
+        raw_terms.extend(keyword_analysis.equivalent)
+        raw_terms.extend(keyword_analysis.semantic)
+        raw_terms.extend(keyword_analysis.missing)
+    if profile is not None:
+        for items in profile.skills.model_dump().values():
+            if isinstance(items, list):
+                raw_terms.extend(str(item) for item in items)
+        for skill in profile.skill_entries:
+            raw_terms.append(skill.name)
+            raw_terms.extend(skill.synonyms)
+        for project in profile.projects:
+            raw_terms.extend(project.technologies)
+
+    by_key: dict[tuple[str, ...], str] = {}
+    for raw in raw_terms:
+        cleaned = raw.strip()
+        phrase_words = _tokenize_words(cleaned)
+        if not phrase_words:
+            continue
+        if len(phrase_words) == 1 and phrase_words[0] in _STUFFING_STOPWORDS:
+            continue
+        key = tuple(phrase_words)
+        if key not in by_key:
+            by_key[key] = cleaned
+
+    ordered = sorted(
+        ((display, list(key)) for key, display in by_key.items()),
+        key=lambda pair: (-len(pair[1]), -len(pair[0]), pair[0].casefold()),
+    )
+    return ordered
+
+
+def _collect_term_counts(
+    words: list[str],
+    tracked_phrases: list[tuple[str, list[str]]],
+) -> dict[str, tuple[str, int, int]]:
+    """Mapea clave normalizada -> (etiqueta_display, longitud_en_palabras, conteo)."""
+    counts: dict[str, tuple[str, int, int]] = {}
+    for display, phrase_words in tracked_phrases:
+        norm_key = " ".join(phrase_words)
+        cnt = _count_phrase_in_words(words, phrase_words)
+        if cnt > 0:
+            counts[norm_key] = (display, len(phrase_words), cnt)
+
+    token_freq = Counter(words)
+    for token, cnt in token_freq.items():
+        if token in counts:
+            continue
+        if len(token) < 3 or token.isdigit() or token in _STUFFING_STOPWORDS:
+            continue
+        counts[token] = (token, 1, cnt)
+    return counts
+
+
+def detect_keyword_stuffing(
+    cv: TailoredCV,
+    *,
+    keyword_analysis: KeywordAnalysis | None = None,
+    match_report: MatchReport | None = None,
+    profile: Profile | None = None,
+) -> KeywordStuffingReport:
+    """Detecta repetición artificial y densidad excesiva de keywords en resumen y bullets."""
+    effective_keywords = keyword_analysis or (
+        match_report.keyword_analysis if match_report is not None else None
+    )
+    tracked_phrases = _collect_tracked_terms(cv, effective_keywords, profile)
+
+    summary_words = _tokenize_words(cv.summary)
+    bullet_texts = [
+        *[bullet for role in cv.experience for bullet in role.bullets],
+        *[bullet for project in cv.projects for bullet in project.bullets],
+    ]
+    bullets_words_list = [_tokenize_words(bullet) for bullet in bullet_texts]
+    all_bullets_words = [word for b_words in bullets_words_list for word in b_words]
+    narrative_words = [*summary_words, *all_bullets_words]
+
+    alerts: list[KeywordStuffingAlert] = []
+
+    def _add_alert(alert: KeywordStuffingAlert) -> None:
+        alerts.append(alert)
+
+    # 1. Repetición y densidad por término en resumen
+    summary_counts = _collect_term_counts(summary_words, tracked_phrases)
+    summary_len = len(summary_words)
+    for _, (display, word_len, cnt) in summary_counts.items():
+        density = (cnt * word_len) / summary_len if summary_len else 0.0
+        if cnt > MAX_SUMMARY_TERM_REPETITIONS:
+            _add_alert(
+                KeywordStuffingAlert(
+                    kind="repetition",
+                    scope="summary",
+                    term=display,
+                    count=cnt,
+                    density=round(density, 4),
+                    severity="violation",
+                    message=(
+                        f"repetición excesiva en resumen: '{display}' aparece {cnt} veces "
+                        f"(máximo {MAX_SUMMARY_TERM_REPETITIONS})"
+                    ),
+                )
+            )
+        elif (
+            cnt >= 2
+            and summary_len >= MIN_WORDS_FOR_TERM_DENSITY
+            and density > MAX_SUMMARY_TERM_DENSITY
+        ):
+            _add_alert(
+                KeywordStuffingAlert(
+                    kind="density",
+                    scope="summary",
+                    term=display,
+                    count=cnt,
+                    density=round(density, 4),
+                    severity="violation",
+                    message=(
+                        f"densidad excesiva en resumen para '{display}': "
+                        f"{density:.0%} ({cnt} apariciones en {summary_len} palabras)"
+                    ),
+                )
+            )
+
+    # 2. Repetición y densidad por término en cada bullet
+    for bullet_idx, b_words in enumerate(bullets_words_list, start=1):
+        b_len = len(b_words)
+        b_counts = _collect_term_counts(b_words, tracked_phrases)
+        for _, (display, word_len, cnt) in b_counts.items():
+            density = (cnt * word_len) / b_len if b_len else 0.0
+            if cnt > MAX_BULLET_TERM_REPETITIONS:
+                _add_alert(
+                    KeywordStuffingAlert(
+                        kind="repetition",
+                        scope="bullet",
+                        term=display,
+                        count=cnt,
+                        density=round(density, 4),
+                        severity="violation",
+                        message=(
+                            f"repetición excesiva en bullet #{bullet_idx}: '{display}' "
+                            f"aparece {cnt} veces (máximo {MAX_BULLET_TERM_REPETITIONS})"
+                        ),
+                    )
+                )
+            elif (
+                cnt >= 2
+                and b_len >= MIN_WORDS_FOR_TERM_DENSITY
+                and density > MAX_BULLET_TERM_DENSITY
+            ):
+                _add_alert(
+                    KeywordStuffingAlert(
+                        kind="density",
+                        scope="bullet",
+                        term=display,
+                        count=cnt,
+                        density=round(density, 4),
+                        severity="violation",
+                        message=(
+                            f"densidad excesiva en bullet #{bullet_idx} para '{display}': "
+                            f"{density:.0%} ({cnt} apariciones en {b_len} palabras)"
+                        ),
+                    )
+                )
+
+        if b_len >= 6 and tracked_phrases:
+            b_covered, b_hits = _covered_keyword_indices(b_words, tracked_phrases)
+            b_kw_density = len(b_covered) / b_len
+            if b_hits >= 4 and b_kw_density > MAX_SINGLE_BULLET_KEYWORD_DENSITY:
+                _add_alert(
+                    KeywordStuffingAlert(
+                        kind="density",
+                        scope="bullet",
+                        term=None,
+                        count=b_hits,
+                        density=round(b_kw_density, 4),
+                        severity="violation",
+                        message=(
+                            f"saturación de keywords en bullet #{bullet_idx}: "
+                            f"{b_kw_density:.0%} del bullet son keywords"
+                        ),
+                    )
+                )
+
+    # 3. Repetición y densidad global en narrativa (resumen + bullets)
+    narrative_counts = _collect_term_counts(narrative_words, tracked_phrases)
+    narrative_len = len(narrative_words)
+    term_counts_out: dict[str, int] = {}
+    for _, (display, word_len, cnt) in sorted(
+        narrative_counts.items(),
+        key=lambda item: (-item[1][2], item[1][0].casefold()),
+    ):
+        term_counts_out[display] = cnt
+        density = (cnt * word_len) / narrative_len if narrative_len else 0.0
+        if cnt > MAX_TOTAL_NARRATIVE_TERM_REPETITIONS:
+            _add_alert(
+                KeywordStuffingAlert(
+                    kind="repetition",
+                    scope="narrative",
+                    term=display,
+                    count=cnt,
+                    density=round(density, 4),
+                    severity="violation",
+                    message=(
+                        f"repetición excesiva en resumen y bullets (keyword stuffing): "
+                        f"'{display}' aparece {cnt} veces "
+                        f"(máximo {MAX_TOTAL_NARRATIVE_TERM_REPETITIONS})"
+                    ),
+                )
+            )
+        elif (
+            cnt >= 3
+            and narrative_len >= MIN_WORDS_FOR_NARRATIVE_DENSITY
+            and density > MAX_NARRATIVE_TERM_DENSITY
+        ):
+            _add_alert(
+                KeywordStuffingAlert(
+                    kind="density",
+                    scope="narrative",
+                    term=display,
+                    count=cnt,
+                    density=round(density, 4),
+                    severity="violation",
+                    message=(
+                        f"densidad excesiva en resumen y bullets para '{display}': "
+                        f"{density:.0%} ({cnt} apariciones en {narrative_len} palabras)"
+                    ),
+                )
+            )
+        elif cnt >= 4:
+            _add_alert(
+                KeywordStuffingAlert(
+                    kind="repetition",
+                    scope="narrative",
+                    term=display,
+                    count=cnt,
+                    density=round(density, 4),
+                    severity="warning",
+                    message=(
+                        f"alerta de repetición moderada: '{display}' aparece {cnt} veces "
+                        "en resumen y bullets"
+                    ),
+                )
+            )
+
+    # 4. Densidad global de keywords en resumen y en bullets
+    summary_kw_density = 0.0
+    if summary_len and tracked_phrases:
+        s_covered, s_hits = _covered_keyword_indices(summary_words, tracked_phrases)
+        summary_kw_density = len(s_covered) / summary_len
+        if (
+            summary_len >= MIN_WORDS_FOR_AGGREGATE_DENSITY
+            and s_hits >= 4
+            and summary_kw_density > MAX_SUMMARY_KEYWORD_DENSITY
+        ):
+            _add_alert(
+                KeywordStuffingAlert(
+                    kind="density",
+                    scope="summary",
+                    term=None,
+                    count=s_hits,
+                    density=round(summary_kw_density, 4),
+                    severity="violation",
+                    message=(
+                        f"densidad global de keywords excesiva en resumen: "
+                        f"{summary_kw_density:.0%} (máximo {MAX_SUMMARY_KEYWORD_DENSITY:.0%})"
+                    ),
+                )
+            )
+        elif (
+            summary_len >= MIN_WORDS_FOR_AGGREGATE_DENSITY
+            and s_hits >= 4
+            and summary_kw_density > 0.30
+        ):
+            _add_alert(
+                KeywordStuffingAlert(
+                    kind="density",
+                    scope="summary",
+                    term=None,
+                    count=s_hits,
+                    density=round(summary_kw_density, 4),
+                    severity="warning",
+                    message=(
+                        f"alerta de densidad elevada de keywords en resumen: "
+                        f"{summary_kw_density:.0%}"
+                    ),
+                )
+            )
+
+    bullets_kw_density = 0.0
+    bullets_len = len(all_bullets_words)
+    if bullets_len and tracked_phrases:
+        b_all_covered, b_all_hits = _covered_keyword_indices(
+            all_bullets_words, tracked_phrases
+        )
+        bullets_kw_density = len(b_all_covered) / bullets_len
+        if (
+            bullets_len >= MIN_WORDS_FOR_AGGREGATE_DENSITY
+            and b_all_hits >= 6
+            and bullets_kw_density > MAX_BULLETS_KEYWORD_DENSITY
+        ):
+            _add_alert(
+                KeywordStuffingAlert(
+                    kind="density",
+                    scope="bullet",
+                    term=None,
+                    count=b_all_hits,
+                    density=round(bullets_kw_density, 4),
+                    severity="violation",
+                    message=(
+                        f"densidad global de keywords excesiva en bullets: "
+                        f"{bullets_kw_density:.0%} (máximo {MAX_BULLETS_KEYWORD_DENSITY:.0%})"
+                    ),
+                )
+            )
+        elif (
+            bullets_len >= MIN_WORDS_FOR_AGGREGATE_DENSITY
+            and b_all_hits >= 6
+            and bullets_kw_density > 0.25
+        ):
+            _add_alert(
+                KeywordStuffingAlert(
+                    kind="density",
+                    scope="bullet",
+                    term=None,
+                    count=b_all_hits,
+                    density=round(bullets_kw_density, 4),
+                    severity="warning",
+                    message=(
+                        f"alerta de densidad elevada de keywords en bullets: "
+                        f"{bullets_kw_density:.0%}"
+                    ),
+                )
+            )
+
+    violations = [a.message for a in alerts if a.severity == "violation"]
+    warnings = [a.message for a in alerts if a.severity == "warning"]
+
+    return KeywordStuffingReport(
+        alerts=alerts,
+        violations=violations,
+        warnings=warnings,
+        summary_keyword_density=round(summary_kw_density, 4),
+        bullets_keyword_density=round(bullets_kw_density, 4),
+        term_counts=term_counts_out,
+    )
+
+
 def validate_against_profile(
     cv: TailoredCV,
     profile: Profile,
@@ -748,8 +1381,13 @@ def validate_against_profile(
     *,
     allow_unsupported_skills: bool = False,
     schema: ResolvedSchema | None = None,
+    keyword_analysis: KeywordAnalysis | None = None,
+    match_report: MatchReport | None = None,
 ) -> None:
-    """Rechaza datos inventados y gaps o keywords mal reportados."""
+    """Rechaza datos inventados, keywords missing/stuffing y gaps mal reportados."""
+    effective_keywords = keyword_analysis or (
+        match_report.keyword_analysis if match_report is not None else None
+    )
     violations: list[str] = []
 
     if schema is not None:
@@ -947,12 +1585,31 @@ def validate_against_profile(
 
     normalized_job = _normalize(job_description)
     normalized_cv = _cv_text(cv)
+    missing_norm = (
+        {_normalize(kw) for kw in effective_keywords.missing if _normalize(kw)}
+        if effective_keywords is not None
+        else set()
+    )
+    semantic_norm = (
+        {_normalize(kw) for kw in effective_keywords.semantic if _normalize(kw)}
+        if effective_keywords is not None
+        else set()
+    )
+
     matched_keywords: list[str] = []
     for keyword in cv.ats_keywords_matched:
         normalized_keyword = _normalize(keyword)
+        if not normalized_keyword:
+            continue
+        if normalized_keyword in missing_norm:
+            violations.append(
+                f"keyword sin evidencia (missing) reportada en ats_keywords_matched: '{keyword}'"
+            )
+            continue
+        if normalized_keyword in semantic_norm:
+            continue
         if (
-            normalized_keyword
-            and _contains_term(normalized_job, normalized_keyword)
+            _contains_term(normalized_job, normalized_keyword)
             and _contains_term(normalized_cv, normalized_keyword)
         ):
             matched_keywords.append(keyword)
@@ -965,6 +1622,46 @@ def validate_against_profile(
         normalized_gap = _normalize(gap)
         if normalized_gap and _contains_term(normalized_cv, normalized_gap):
             violations.append(f"el gap aparece en el CV: '{gap}'")
+
+    if effective_keywords is not None:
+        for missing_kw in effective_keywords.missing:
+            norm_missing = _normalize(missing_kw)
+            if norm_missing and _contains_term(normalized_cv, norm_missing):
+                violations.append(
+                    f"keyword sin evidencia ('missing') aparece en el CV: '{missing_kw}'"
+                )
+
+        if semantic_norm:
+            for sem_kw in effective_keywords.semantic:
+                norm_sem = _normalize(sem_kw)
+                if not norm_sem:
+                    continue
+                for proj in cv.projects:
+                    if any(_normalize(tech) == norm_sem for tech in proj.technologies):
+                        violations.append(
+                            f"keyword semántica ('semantic') no puede afirmarse como "
+                            f"tecnología de proyecto: '{sem_kw}'"
+                        )
+                if allow_unsupported_skills:
+                    for group in cv.skills:
+                        group.items = [
+                            item for item in group.items if _normalize(item) != norm_sem
+                        ]
+                    cv.skills = [group for group in cv.skills if group.items]
+                else:
+                    for group in cv.skills:
+                        if any(_normalize(item) == norm_sem for item in group.items):
+                            violations.append(
+                                f"keyword semántica ('semantic') no puede afirmarse "
+                                f"como skill: '{sem_kw}'"
+                            )
+
+    stuffing_report = detect_keyword_stuffing(
+        cv,
+        keyword_analysis=effective_keywords,
+        profile=profile,
+    )
+    violations.extend(stuffing_report.violations)
 
     if violations:
         detail = "\n".join(f"- {item}" for item in violations)
@@ -1006,14 +1703,71 @@ def _company_context(company: CompanyBrief) -> str:
     return "\n<empresa>\n" + "\n".join(lines) + "\n</empresa>\n\n"
 
 
+def _keyword_taxonomy_context(keyword_analysis: KeywordAnalysis) -> str:
+    has_any = any(
+        (
+            keyword_analysis.exact,
+            keyword_analysis.equivalent,
+            keyword_analysis.semantic,
+            keyword_analysis.missing,
+        )
+    )
+    if not has_any:
+        return ""
+
+    def _format_equivalent_items() -> str:
+        formatted: list[str] = []
+        for kw in keyword_analysis.equivalent:
+            ev_ids = keyword_analysis.evidence_for(kw)
+            if ev_ids:
+                formatted.append(f"{kw} [evidence_ids: {', '.join(ev_ids)}]")
+            else:
+                formatted.append(kw)
+        return ", ".join(formatted)
+
+    lines = [
+        "Clasificación estricta de keywords del puesto (seguí estas reglas sin excepciones):"
+    ]
+    if keyword_analysis.exact:
+        lines.append(
+            "- Exactas (`exact`) — incorporalas de forma natural en resumen, bullets "
+            f"o skills donde correspondan: {', '.join(keyword_analysis.exact)}"
+        )
+    if keyword_analysis.equivalent:
+        lines.append(
+            "- Equivalentes (`equivalent`) — incorporá el término del puesto respaldado "
+            f"por sus `evidence_ids` del perfil: {_format_equivalent_items()}"
+        )
+    if keyword_analysis.semantic:
+        lines.append(
+            "- Semánticas (`semantic`) — USAR SOLO COMO CONTEXTO; PROHIBIDO afirmarlas "
+            f"como skill propia, tecnología de proyecto o experiencia directa: {', '.join(keyword_analysis.semantic)}"
+        )
+    if keyword_analysis.missing:
+        lines.append(
+            "- Faltantes (`missing`) — SIN EVIDENCIA; JAMÁS las afirmes ni las incluyas "
+            f"en el CV generado (reportalas solo en `gaps`): {', '.join(keyword_analysis.missing)}"
+        )
+    lines.append(
+        "- Anti-stuffing: integrá las keywords permitidas de manera orgánica sin "
+        "repetir términos ni saturar el resumen o los bullets."
+    )
+    return "\n<taxonomia_keywords>\n" + "\n".join(lines) + "\n</taxonomia_keywords>\n\n"
+
+
 def build_user_prompt(
     job_description: str,
     profile: Profile,
     lang: Literal["es", "en"] | None = None,
     company: CompanyBrief | None = None,
     schema: ResolvedSchema | None = None,
+    keyword_analysis: KeywordAnalysis | None = None,
+    match_report: MatchReport | None = None,
 ) -> str:
     active_schema = schema or resolve_schema("it")
+    effective_keywords = keyword_analysis or (
+        match_report.keyword_analysis if match_report is not None else None
+    )
     if lang == "es":
         language_instruction = "Forzá el idioma del CV en español (lang = \"es\")."
     elif lang == "en":
@@ -1024,6 +1778,11 @@ def build_user_prompt(
         )
 
     company_block = _company_context(company) if company is not None else ""
+    taxonomy_block = (
+        _keyword_taxonomy_context(effective_keywords)
+        if effective_keywords is not None
+        else ""
+    )
     disabled = [key for key in SECTION_KEYS if not active_schema.has_section(key)]
     schema_lines = [
         f"Esquema activo: {active_schema.name} ({active_schema.id})",
@@ -1072,7 +1831,7 @@ def build_user_prompt(
 {job_description.strip()}
 </descripcion_puesto>
 
-{company_block}{language_instruction}
+{company_block}{taxonomy_block}{language_instruction}
 Seleccioná solo experiencia, proyectos, educación, certificaciones, idiomas y
 referencias que existan en el perfil y correspondan a las secciones habilitadas.
 Si una sección figura como desactivada en <esquema>, devolvela vacía ([] o "" en
@@ -1111,6 +1870,8 @@ def tailor_cv(
     company: CompanyBrief | None = None,
     schema: ResolvedSchema | None = None,
     client: LLMProvider | None = None,
+    keyword_analysis: KeywordAnalysis | None = None,
+    match_report: MatchReport | None = None,
 ) -> TailoredCV:
     """Genera y valida el CV; reintenta una vez informando el error de validación."""
     if not job_description.strip():
@@ -1120,6 +1881,9 @@ def tailor_cv(
 
     active_schema = schema or resolve_schema("it")
     enabled_sections = set(active_schema.sections)
+    effective_keywords = keyword_analysis or (
+        match_report.keyword_analysis if match_report is not None else None
+    )
 
     active_client: LLMProvider
     if client is None:
@@ -1142,6 +1906,7 @@ def tailor_cv(
         lang,
         company,
         active_schema,
+        keyword_analysis=effective_keywords,
     )
     last_error = ""
 
@@ -1185,6 +1950,7 @@ def tailor_cv(
                     job_description,
                     allow_unsupported_skills=is_final_attempt,
                     schema=active_schema,
+                    keyword_analysis=effective_keywords,
                 )
                 return cv
             except (ValidationError, ProfileMismatchError) as exc:
