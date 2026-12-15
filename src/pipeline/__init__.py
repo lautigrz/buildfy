@@ -2,6 +2,21 @@
 
 from __future__ import annotations
 
+from src.pipeline.auditor import (
+    AUDITOR_SCHEMA_VERSION,
+    AUDITOR_STAGE,
+    AUDITOR_SYSTEM_PROMPT,
+    AUDITOR_TOOL_NAME,
+    AuditCategory,
+    AuditIssue,
+    AuditReport,
+    AuditRubric,
+    AuditSeverity,
+    CvAuditor,
+    audit_cv,
+    build_auditor_user_prompt,
+    calibrate_document_ats_score,
+)
 from src.pipeline.base import (
     StageError,
     StageResult,
@@ -52,6 +67,16 @@ from src.pipeline.matcher import (
 from src.pipeline.models import StageMetrics, StageModelConfig, resolve_stage_model
 
 __all__ = [
+    "AUDITOR_SCHEMA_VERSION",
+    "AUDITOR_STAGE",
+    "AUDITOR_SYSTEM_PROMPT",
+    "AUDITOR_TOOL_NAME",
+    "AuditCategory",
+    "AuditIssue",
+    "AuditReport",
+    "AuditRubric",
+    "AuditSeverity",
+    "CvAuditor",
     "DEFAULT_CACHE_ROOT",
     "FitVerdict",
     "GENERATOR_SCHEMA_VERSION",
@@ -83,10 +108,13 @@ __all__ = [
     "StageModelConfig",
     "StageResult",
     "analyze_job",
+    "audit_cv",
+    "build_auditor_user_prompt",
     "build_generator_system_prompt",
     "build_generator_user_prompt",
     "build_job_analyzer_prompt",
     "build_traceability_report",
+    "calibrate_document_ats_score",
     "classify_keywords",
     "deterministic_prematch",
     "generate_cv",
