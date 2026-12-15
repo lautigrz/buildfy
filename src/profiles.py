@@ -8,7 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from src.cv_schemas import SCHEMA_IDS
+from src.profile_normalizer import upgrade_profile_to_v2
 from src.schema import Profile
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -172,3 +175,96 @@ def import_profile(source: Path, root: Path | None = None) -> ProfileEntry:
 
 def profiles_as_dicts(root: Path | None = None) -> list[dict[str, Any]]:
     return [entry.to_dict() for entry in list_profiles(root)]
+
+
+def _entry_for_path(
+    path: Path, profile: Profile, root: Path | None = None
+) -> ProfileEntry:
+    default_path, _ = _paths(root)
+    resolved = path.resolve()
+    is_default = resolved == default_path.resolve()
+    return ProfileEntry(
+        id=_relative_id(path, root),
+        name=profile.personal.name,
+        path=path,
+        default=is_default,
+        default_schema=profile.default_schema,
+    )
+
+
+def read_profile_data(
+    identifier: str | None = None,
+    root: Path | None = None,
+) -> tuple[ProfileEntry, dict[str, Any]]:
+    """Resuelve un perfil, lo valida como Profile y devuelve (entry, dict)."""
+    path = resolve_profile(identifier, root)
+    try:
+        profile = Profile.model_validate_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ProfileStoreError(f"El perfil no es válido: {exc}") from exc
+    entry = _entry_for_path(path, profile, root)
+    return entry, profile.model_dump(mode="json")
+
+
+def validate_profile_data(data: dict[str, Any]) -> dict[str, Any]:
+    """Valida un diccionario contra el esquema Profile."""
+    try:
+        profile = Profile.model_validate(data)
+    except ValidationError as exc:
+        errors = [
+            {
+                "field": ".".join(str(part) for part in err["loc"]),
+                "message": err["msg"],
+            }
+            for err in exc.errors()
+        ]
+        return {"ok": False, "errors": errors, "profile": None}
+    return {
+        "ok": True,
+        "errors": [],
+        "profile": profile.model_dump(mode="json"),
+    }
+
+
+def save_profile_data(
+    data: dict[str, Any],
+    *,
+    identifier: str | None = None,
+    filename: str | None = None,
+    upgrade_v2: bool = True,
+    root: Path | None = None,
+) -> tuple[ProfileEntry, dict[str, Any]]:
+    """Valida, normaliza a v2 (opcional) y guarda un perfil en disco."""
+    profile = Profile.model_validate(data)
+    if upgrade_v2:
+        profile = upgrade_profile_to_v2(profile)
+        profile = Profile.model_validate(profile.model_dump())
+
+    cleaned_id = identifier.strip() if isinstance(identifier, str) else ""
+    if cleaned_id:
+        target = resolve_profile(cleaned_id, root)
+    else:
+        _, profiles_dir = _paths(root)
+        profiles_dir.mkdir(parents=True, exist_ok=True)
+        raw_name = (
+            filename.strip()
+            if isinstance(filename, str) and filename.strip()
+            else profile.personal.name
+        )
+        stem = _safe_stem(Path(raw_name))
+        target = profiles_dir / f"{stem}.json"
+        counter = 2
+        while target.exists():
+            target = profiles_dir / f"{stem}-{counter}.json"
+            counter += 1
+
+    payload = profile.model_dump(mode="json", exclude_none=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    entry = _entry_for_path(target, profile, root)
+    return entry, profile.model_dump(mode="json")

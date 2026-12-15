@@ -13,15 +13,31 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import binascii
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from pydantic import ValidationError
+
 from src.cv_schemas import SCHEMA_IDS, SECTION_KEYS, schemas_as_dicts
+from src.doctor import run_doctor
 from src.env import load_dotenv_if_present
-from src.profiles import ProfileStoreError, import_profile, list_profiles
+from src.profile_importer import (
+    ProfileImportError,
+    draft_profile_from_text,
+    extract_pdf_text_bytes,
+)
+from src.profiles import (
+    ProfileStoreError,
+    import_profile,
+    list_profiles,
+    read_profile_data,
+    save_profile_data,
+    validate_profile_data,
+)
 from src.providers import provider_catalog
 from src.samples import load_sample_text, samples_as_dicts
 
@@ -167,12 +183,31 @@ class CvAgentHandler(BaseHTTPRequestHandler):
             _send_json(self, HTTPStatus.OK, {"ok": True, **provider_catalog()})
             return
 
+        if path == "/api/doctor":
+            load_dotenv_if_present(PROJECT_ROOT / ".env")
+            _send_json(self, HTTPStatus.OK, run_doctor())
+            return
+
         if path == "/api/profiles":
             try:
                 profiles = [entry.to_dict() for entry in list_profiles()]
                 _send_json(self, HTTPStatus.OK, {"ok": True, "profiles": profiles})
             except ProfileStoreError as exc:
                 _send_json(self, HTTPStatus.OK, {"ok": False, "profiles": [], "error": str(exc)})
+            return
+
+        if path == "/api/profiles/detail":
+            query = parse_qs(parsed.query)
+            profile_id = (query.get("id") or [None])[0]
+            try:
+                entry, profile_data = read_profile_data(profile_id)
+                _send_json(
+                    self,
+                    HTTPStatus.OK,
+                    {"ok": True, "entry": entry.to_dict(), "profile": profile_data},
+                )
+            except ProfileStoreError as exc:
+                _send_json(self, HTTPStatus.NOT_FOUND, {"ok": False, "error": str(exc)})
             return
 
         if path == "/api/schemas":
@@ -223,6 +258,18 @@ class CvAgentHandler(BaseHTTPRequestHandler):
 
         if path == "/api/profiles/import":
             self._handle_import_profile()
+            return
+
+        if path == "/api/profiles/validate":
+            self._handle_validate_profile()
+            return
+
+        if path == "/api/profiles/save":
+            self._handle_save_profile()
+            return
+
+        if path == "/api/profiles/import-draft":
+            self._handle_import_profile_draft()
             return
 
         if path == "/api/analyze":
@@ -315,6 +362,96 @@ class CvAgentHandler(BaseHTTPRequestHandler):
                 summary = import_profile(tmp_file)
             _send_json(self, HTTPStatus.OK, {"ok": True, "profile": summary.to_dict()})
         except (ValueError, json.JSONDecodeError, ProfileStoreError) as exc:
+            _send_json(self, HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+
+    def _handle_validate_profile(self) -> None:
+        try:
+            body = _read_json_body(self)
+        except (ValueError, json.JSONDecodeError) as exc:
+            _send_json(
+                self,
+                HTTPStatus.BAD_REQUEST,
+                {
+                    "ok": False,
+                    "errors": [{"field": "", "message": str(exc)}],
+                    "profile": None,
+                },
+            )
+            return
+
+        profile_payload = body.get("profile")
+        if not isinstance(profile_payload, dict):
+            _send_json(
+                self,
+                HTTPStatus.BAD_REQUEST,
+                {
+                    "ok": False,
+                    "errors": [
+                        {
+                            "field": "profile",
+                            "message": "El campo 'profile' debe ser un objeto JSON.",
+                        }
+                    ],
+                    "profile": None,
+                },
+            )
+            return
+
+        _send_json(self, HTTPStatus.OK, validate_profile_data(profile_payload))
+
+    def _handle_save_profile(self) -> None:
+        try:
+            body = _read_json_body(self)
+            profile_payload = body.get("profile")
+            if not isinstance(profile_payload, dict):
+                raise ValueError("El campo 'profile' debe ser un objeto JSON.")
+            profile_id = body.get("id")
+            filename = body.get("filename")
+            entry, saved_profile = save_profile_data(
+                profile_payload,
+                identifier=str(profile_id) if profile_id is not None else None,
+                filename=str(filename) if filename is not None else None,
+            )
+            _send_json(
+                self,
+                HTTPStatus.OK,
+                {"ok": True, "entry": entry.to_dict(), "profile": saved_profile},
+            )
+        except (ValueError, ValidationError, json.JSONDecodeError, ProfileStoreError) as exc:
+            _send_json(self, HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+
+    def _handle_import_profile_draft(self) -> None:
+        try:
+            body = _read_json_body(self)
+            load_dotenv_if_present(PROJECT_ROOT / ".env")
+
+            raw_pdf_b64 = body.get("pdfBase64")
+            raw_text = body.get("text")
+            if isinstance(raw_pdf_b64, str) and raw_pdf_b64.strip():
+                encoded = raw_pdf_b64.strip()
+                if "," in encoded and encoded.lower().startswith("data:"):
+                    encoded = encoded.split(",", 1)[1]
+                try:
+                    pdf_bytes = base64.b64decode(encoded, validate=True)
+                except (binascii.Error, ValueError) as exc:
+                    raise ValueError(f"El PDF en base64 no es válido: {exc}") from exc
+                extracted_text = extract_pdf_text_bytes(pdf_bytes)
+            elif isinstance(raw_text, str) and raw_text.strip():
+                extracted_text = raw_text
+            else:
+                raise ValueError(
+                    "Enviá texto o un archivo PDF en base64 para importar el perfil."
+                )
+
+            provider = body.get("provider")
+            model = body.get("model")
+            draft = draft_profile_from_text(
+                extracted_text,
+                provider=str(provider) if provider else None,
+                model=str(model) if model else None,
+            )
+            _send_json(self, HTTPStatus.OK, draft)
+        except (ValueError, json.JSONDecodeError, ProfileImportError) as exc:
             _send_json(self, HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
 
     def _handle_analyze(self) -> None:

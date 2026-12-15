@@ -301,3 +301,136 @@ def test_server_post_analyze_rejects_empty_job_text() -> None:
     payload = json.loads(handler.wfile.getvalue().decode("utf-8"))
     assert payload["ok"] is False
     assert "descripción" in payload["error"].lower()
+
+
+def _make_handler(
+    path: str, body_obj: dict | None = None
+) -> tuple[server.CvAgentHandler, list[int]]:
+    statuses: list[int] = []
+    raw = json.dumps(body_obj).encode("utf-8") if body_obj is not None else b""
+    handler = server.CvAgentHandler.__new__(server.CvAgentHandler)
+    handler.path = path
+    handler.headers = {"Content-Length": str(len(raw))}
+    handler.rfile = io.BytesIO(raw)
+    handler.wfile = io.BytesIO()
+    handler.send_response = lambda code, *args, **kwargs: statuses.append(int(code))  # type: ignore[method-assign]
+    handler.send_header = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    handler.end_headers = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    return handler, statuses
+
+
+def test_server_get_doctor(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        server,
+        "run_doctor",
+        lambda: {"ok": True, "checks": [], "summary": "Todo OK"},
+    )
+    handler, statuses = _make_handler("/api/doctor")
+    handler.do_GET()
+    assert statuses == [200]
+    payload = json.loads(handler.wfile.getvalue().decode("utf-8"))
+    assert payload["ok"] is True
+    assert payload["summary"] == "Todo OK"
+
+
+def test_server_profile_detail_validate_and_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.profiles import ProfileEntry
+
+    sample_profile = {
+        "personal": {"name": "Ana Pérez", "email": "ana@example.com"},
+        "summary_base": "Backend Python.",
+    }
+    fake_entry = ProfileEntry(
+        id="data/profiles/ana.json",
+        name="Ana Pérez",
+        path=tmp_path / "data" / "profiles" / "ana.json",
+    )
+
+    monkeypatch.setattr(
+        server,
+        "read_profile_data",
+        lambda pid: (fake_entry, sample_profile),
+    )
+    handler_get, statuses_get = _make_handler("/api/profiles/detail?id=data/profiles/ana.json")
+    handler_get.do_GET()
+    assert statuses_get == [200]
+    detail_payload = json.loads(handler_get.wfile.getvalue().decode("utf-8"))
+    assert detail_payload["ok"] is True
+    assert detail_payload["entry"]["id"] == "data/profiles/ana.json"
+    assert detail_payload["profile"]["personal"]["name"] == "Ana Pérez"
+
+    handler_val_ok, statuses_val_ok = _make_handler(
+        "/api/profiles/validate", {"profile": sample_profile}
+    )
+    handler_val_ok.do_POST()
+    assert statuses_val_ok == [200]
+    assert json.loads(handler_val_ok.wfile.getvalue().decode("utf-8"))["ok"] is True
+
+    handler_val_bad, statuses_val_bad = _make_handler(
+        "/api/profiles/validate", {"profile": {"personal": {"name": "Solo"}}}
+    )
+    handler_val_bad.do_POST()
+    assert statuses_val_bad == [200]
+    bad_val_payload = json.loads(handler_val_bad.wfile.getvalue().decode("utf-8"))
+    assert bad_val_payload["ok"] is False
+    assert bad_val_payload["errors"]
+
+    monkeypatch.setattr(
+        server,
+        "save_profile_data",
+        lambda data, identifier=None, filename=None: (fake_entry, data),
+    )
+    handler_save, statuses_save = _make_handler(
+        "/api/profiles/save",
+        {"profile": sample_profile, "filename": "ana.json"},
+    )
+    handler_save.do_POST()
+    assert statuses_save == [200]
+    save_payload = json.loads(handler_save.wfile.getvalue().decode("utf-8"))
+    assert save_payload["ok"] is True
+    assert save_payload["entry"]["id"] == "data/profiles/ana.json"
+
+
+def test_server_import_draft_text_and_pdf(monkeypatch: pytest.MonkeyPatch) -> None:
+    import base64
+
+    monkeypatch.setattr(
+        server,
+        "extract_pdf_text_bytes",
+        lambda raw: "Texto extraído del PDF",
+    )
+    monkeypatch.setattr(
+        server,
+        "draft_profile_from_text",
+        lambda text, provider=None, model=None: {
+            "ok": True,
+            "profile": {
+                "personal": {"name": "Ana", "email": "ana@example.com"},
+                "summary_base": "Dev",
+            },
+            "warnings": [],
+            "extracted_chars": len(text),
+        },
+    )
+
+    handler_text, statuses_text = _make_handler(
+        "/api/profiles/import-draft", {"text": "CV en texto plano"}
+    )
+    handler_text.do_POST()
+    assert statuses_text == [200]
+    assert json.loads(handler_text.wfile.getvalue().decode("utf-8"))["extracted_chars"] == len(
+        "CV en texto plano"
+    )
+
+    pdf_b64 = base64.b64encode(b"%PDF-1.4 dummy").decode("ascii")
+    handler_pdf, statuses_pdf = _make_handler(
+        "/api/profiles/import-draft", {"pdfBase64": pdf_b64}
+    )
+    handler_pdf.do_POST()
+    assert statuses_pdf == [200]
+    assert (
+        json.loads(handler_pdf.wfile.getvalue().decode("utf-8"))["extracted_chars"]
+        == len("Texto extraído del PDF")
+    )
