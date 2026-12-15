@@ -3,6 +3,10 @@ import { toast } from "sonner";
 
 import { BriefPanel } from "@/components/brief-panel";
 import { PreAnalysisPanel } from "@/components/pre-analysis-panel";
+import {
+  ProfileEditorModal,
+  type ProfileEditorMode,
+} from "@/components/profile-editor-modal";
 import { ProofPanel } from "@/components/proof-panel";
 import { ResultNotes } from "@/components/result-notes";
 import { TopBar } from "@/components/top-bar";
@@ -241,6 +245,9 @@ export default function App() {
   const [fileName, setFileName] = useState<string | null>(null);
   const [downloadName, setDownloadName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [profileEditorOpen, setProfileEditorOpen] = useState(false);
+  const [profileEditorMode, setProfileEditorMode] =
+    useState<ProfileEditorMode>("edit");
 
   const refreshConfig = useCallback(async () => {
     const api = getCvAgentApi();
@@ -840,6 +847,14 @@ export default function App() {
             profileId={profileId}
             onProfileChange={handleProfileChange}
             onImportProfile={() => void importProfile()}
+            onEditProfile={() => {
+              setProfileEditorMode("edit");
+              setProfileEditorOpen(true);
+            }}
+            onCreateOrImportProfile={() => {
+              setProfileEditorMode("import");
+              setProfileEditorOpen(true);
+            }}
             schemas={schemas}
             schemaId={schemaId}
             selectedSections={selectedSections}
@@ -906,6 +921,22 @@ export default function App() {
             </div>
           </footer>
         )}
+
+        <ProfileEditorModal
+          open={profileEditorOpen}
+          onOpenChange={setProfileEditorOpen}
+          mode={profileEditorMode}
+          profileId={profileId}
+          provider={selectedProvider}
+          model={selectedModel}
+          onSaved={async (entry) => {
+            await loadProfiles();
+            setProfileId(entry.id);
+            if (entry.default_schema) {
+              applySchemaPreset(entry.default_schema);
+            }
+          }}
+        />
 
         <Toaster position="bottom-right" />
       </div>

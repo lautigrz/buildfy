@@ -1,4 +1,5 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -186,6 +187,144 @@ function importProfileScript() {
   ].join("\n");
 }
 
+async function runPythonWithJsonFile(script, payload, timeout = 20000) {
+  const tempFile = path.join(os.tmpdir(), `buildfy-ipc-${crypto.randomUUID()}.json`);
+  try {
+    fs.writeFileSync(tempFile, JSON.stringify(payload ?? {}), "utf8");
+    return await runPython(script, timeout, [tempFile]);
+  } finally {
+    try {
+      fs.rmSync(tempFile, { force: true });
+    } catch {
+      /* noop */
+    }
+  }
+}
+
+function getProfileScript() {
+  return [
+    "import json, sys",
+    "from src.profiles import read_profile_data, list_profiles",
+    "try:",
+    "    profile_id = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else None",
+    "    res = read_profile_data(profile_id)",
+    "    if isinstance(res, dict) and 'profile' in res:",
+    "        out = {'ok': True, **res}",
+    "    elif isinstance(res, tuple) and len(res) == 2:",
+    "        entry, profile = res",
+    "        entry_dict = entry.to_dict() if hasattr(entry, 'to_dict') else entry",
+    "        profile_dict = profile.model_dump() if hasattr(profile, 'model_dump') else profile",
+    "        out = {'ok': True, 'entry': entry_dict, 'profile': profile_dict}",
+    "    else:",
+    "        profile_dict = res.model_dump() if hasattr(res, 'model_dump') else res",
+    "        entries = list_profiles()",
+    "        entry = next((e.to_dict() for e in entries if e.id == profile_id), None)",
+    "        out = {'ok': True, 'entry': entry, 'profile': profile_dict}",
+    "    print(json.dumps(out, ensure_ascii=False))",
+    "except Exception as exc:",
+    "    print(json.dumps({'ok': False, 'error': str(exc)}, ensure_ascii=False))",
+  ].join("\n");
+}
+
+function validateProfileScript() {
+  return [
+    "import json, sys",
+    "from pathlib import Path",
+    "from src.profiles import validate_profile_data",
+    "try:",
+    "    raw = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))",
+    "    res = validate_profile_data(raw)",
+    "    if isinstance(res, dict) and 'ok' in res:",
+    "        print(json.dumps(res, ensure_ascii=False))",
+    "    elif isinstance(res, tuple) and len(res) == 2:",
+    "        ok_or_profile, errors = res",
+    "        if isinstance(ok_or_profile, bool):",
+    "            print(json.dumps({'ok': ok_or_profile, 'errors': errors}, ensure_ascii=False))",
+    "        else:",
+    "            profile_dict = ok_or_profile.model_dump() if hasattr(ok_or_profile, 'model_dump') else ok_or_profile",
+    "            print(json.dumps({'ok': len(errors) == 0, 'errors': errors, 'profile': profile_dict}, ensure_ascii=False))",
+    "    else:",
+    "        profile_dict = res.model_dump() if hasattr(res, 'model_dump') else res",
+    "        print(json.dumps({'ok': True, 'errors': [], 'profile': profile_dict}, ensure_ascii=False))",
+    "except Exception as exc:",
+    "    print(json.dumps({'ok': False, 'errors': [{'field': '', 'message': str(exc)}]}, ensure_ascii=False))",
+  ].join("\n");
+}
+
+function saveProfileScript() {
+  return [
+    "import json, sys",
+    "from pathlib import Path",
+    "from src.profiles import save_profile_data",
+    "try:",
+    "    payload = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))",
+    "    res = save_profile_data(payload.get('profile'), profile_id=payload.get('id'), filename=payload.get('filename'))",
+    "    if isinstance(res, dict) and 'profile' in res:",
+    "        print(json.dumps({'ok': True, **res}, ensure_ascii=False))",
+    "    elif isinstance(res, tuple) and len(res) == 2:",
+    "        entry, profile = res",
+    "        entry_dict = entry.to_dict() if hasattr(entry, 'to_dict') else entry",
+    "        profile_dict = profile.model_dump() if hasattr(profile, 'model_dump') else profile",
+    "        print(json.dumps({'ok': True, 'entry': entry_dict, 'profile': profile_dict}, ensure_ascii=False))",
+    "    else:",
+    "        entry_dict = res.to_dict() if hasattr(res, 'to_dict') else res",
+    "        print(json.dumps({'ok': True, 'entry': entry_dict, 'profile': payload.get('profile')}, ensure_ascii=False))",
+    "except Exception as exc:",
+    "    print(json.dumps({'ok': False, 'error': str(exc)}, ensure_ascii=False))",
+  ].join("\n");
+}
+
+function importProfileDraftScript() {
+  return [
+    "import base64, json, sys",
+    "from pathlib import Path",
+    "from src.profile_importer import extract_pdf_text_bytes, draft_profile_from_text",
+    "try:",
+    "    payload = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))",
+    "    text = (payload.get('text') or '').strip()",
+    "    pdf_b64 = payload.get('pdfBase64')",
+    "    if pdf_b64:",
+    "        if ',' in pdf_b64 and pdf_b64.startswith('data:'):",
+    "            pdf_b64 = pdf_b64.split(',', 1)[1]",
+    "        pdf_bytes = base64.b64decode(pdf_b64)",
+    "        extracted = extract_pdf_text_bytes(pdf_bytes)",
+    "        text = f'{extracted}\\n\\n{text}'.strip() if text else extracted",
+    "    extracted_chars = len(text)",
+    "    res = draft_profile_from_text(text, provider=payload.get('provider') or None, model=payload.get('model') or None)",
+    "    if isinstance(res, dict) and 'profile' in res:",
+    "        profile = res['profile']",
+    "        profile_dict = profile.model_dump() if hasattr(profile, 'model_dump') else profile",
+    "        print(json.dumps({'ok': True, 'profile': profile_dict, 'warnings': res.get('warnings', []), 'extracted_chars': res.get('extracted_chars', extracted_chars)}, ensure_ascii=False))",
+    "    elif isinstance(res, tuple) and len(res) == 2:",
+    "        profile, warnings = res",
+    "        profile_dict = profile.model_dump() if hasattr(profile, 'model_dump') else profile",
+    "        print(json.dumps({'ok': True, 'profile': profile_dict, 'warnings': warnings or [], 'extracted_chars': extracted_chars}, ensure_ascii=False))",
+    "    else:",
+    "        profile_dict = res.model_dump() if hasattr(res, 'model_dump') else res",
+    "        print(json.dumps({'ok': True, 'profile': profile_dict, 'warnings': [], 'extracted_chars': extracted_chars}, ensure_ascii=False))",
+    "except Exception as exc:",
+    "    print(json.dumps({'ok': False, 'warnings': [], 'extracted_chars': 0, 'error': str(exc)}, ensure_ascii=False))",
+  ].join("\n");
+}
+
+function doctorScript() {
+  return [
+    "import json",
+    "from src.doctor import run_doctor",
+    "try:",
+    "    res = run_doctor()",
+    "    data = res.to_dict() if hasattr(res, 'to_dict') else (res.model_dump() if hasattr(res, 'model_dump') else res)",
+    "    if isinstance(data, dict):",
+    "        if 'ok' not in data:",
+    "            data['ok'] = True",
+    "        print(json.dumps(data, ensure_ascii=False))",
+    "    else:",
+    "        print(json.dumps({'ok': False, 'checks': [], 'summary': 'Respuesta inválida de doctor.'}, ensure_ascii=False))",
+    "except Exception as exc:",
+    "    print(json.dumps({'ok': False, 'checks': [], 'summary': str(exc), 'error': str(exc)}, ensure_ascii=False))",
+  ].join("\n");
+}
+
 async function readProfiles() {
   const response = await runPython(listProfilesScript());
   if (!response.ok) {
@@ -289,6 +428,105 @@ ipcMain.handle("cv:get-config", async () => {
 ipcMain.handle("cv:list-profiles", async () => {
   const listing = await readProfiles();
   return listing;
+});
+
+ipcMain.handle("cv:get-profile", async (_event, profileId) => {
+  const cleaned = optionalString(profileId, 400) || "";
+  const response = await runPython(getProfileScript(), 20000, [cleaned]);
+  if (!response.ok) {
+    return { ok: false, error: response.error || "No se pudo leer el perfil." };
+  }
+  try {
+    return JSON.parse(response.stdout);
+  } catch {
+    return { ok: false, error: "No se pudo interpretar el perfil." };
+  }
+});
+
+ipcMain.handle("cv:validate-profile", async (_event, profile) => {
+  const response = await runPythonWithJsonFile(
+    validateProfileScript(),
+    profile ?? {},
+    20000,
+  );
+  if (!response.ok) {
+    return {
+      ok: false,
+      errors: [{ field: "", message: response.error || "Error al validar." }],
+    };
+  }
+  try {
+    return JSON.parse(response.stdout);
+  } catch {
+    return {
+      ok: false,
+      errors: [{ field: "", message: "No se pudo interpretar la validación." }],
+    };
+  }
+});
+
+ipcMain.handle("cv:save-profile", async (_event, payload) => {
+  const response = await runPythonWithJsonFile(
+    saveProfileScript(),
+    payload ?? {},
+    20000,
+  );
+  if (!response.ok) {
+    return { ok: false, error: response.error || "No se pudo guardar el perfil." };
+  }
+  try {
+    return JSON.parse(response.stdout);
+  } catch {
+    return { ok: false, error: "No se pudo interpretar la respuesta al guardar." };
+  }
+});
+
+ipcMain.handle("cv:import-profile-draft", async (_event, payload) => {
+  const response = await runPythonWithJsonFile(
+    importProfileDraftScript(),
+    payload ?? {},
+    120000,
+  );
+  if (!response.ok) {
+    return {
+      ok: false,
+      warnings: [],
+      extracted_chars: 0,
+      error: response.error || "No se pudo importar el borrador de CV.",
+    };
+  }
+  try {
+    return JSON.parse(response.stdout);
+  } catch {
+    return {
+      ok: false,
+      warnings: [],
+      extracted_chars: 0,
+      error: "No se pudo interpretar el borrador importado.",
+    };
+  }
+});
+
+ipcMain.handle("cv:doctor", async () => {
+  const response = await runPython(doctorScript(), 20000);
+  if (!response.ok) {
+    return {
+      ok: false,
+      checks: [],
+      summary: response.error || "No se pudo ejecutar el diagnóstico.",
+      error: response.error,
+    };
+  }
+  try {
+    return JSON.parse(response.stdout);
+  } catch {
+    return {
+      ok: false,
+      checks: [],
+      summary: "No se pudo interpretar el diagnóstico.",
+      error: "No se pudo interpretar el diagnóstico.",
+    };
+  }
 });
 
 ipcMain.handle("cv:list-schemas", async () => {

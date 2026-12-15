@@ -2,14 +2,22 @@ import type {
   AnalyzeResponse,
   ConfigResponse,
   CvAgentApi,
+  DoctorReport,
   GenerateResponse,
+  ImportDraftPayload,
+  ImportDraftResponse,
   ImportProfileResponse,
+  ProfileData,
+  ProfileDetailResponse,
   ProfilesResponse,
   ProgressEvent,
   SamplesResponse,
   SavePdfOptions,
   SavePdfResponse,
+  SaveProfilePayload,
+  SaveProfileResponse,
   SchemasResponse,
+  ValidateProfileResponse,
 } from "@/types/cv-agent";
 
 const progressListeners = new Set<(event: ProgressEvent) => void>();
@@ -124,6 +132,51 @@ export const browserCvAgentApi: CvAgentApi = {
   async listProfiles(): Promise<ProfilesResponse> {
     const res = await fetch("/api/profiles");
     return (await res.json()) as ProfilesResponse;
+  },
+
+  async getProfile(id: string): Promise<ProfileDetailResponse> {
+    const res = await fetch(
+      `/api/profiles/detail?id=${encodeURIComponent(id)}`,
+    );
+    return (await res.json()) as ProfileDetailResponse;
+  },
+
+  async validateProfile(
+    profile: ProfileData,
+  ): Promise<ValidateProfileResponse> {
+    const res = await fetch("/api/profiles/validate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ profile }),
+    });
+    return (await res.json()) as ValidateProfileResponse;
+  },
+
+  async saveProfile(
+    payload: SaveProfilePayload,
+  ): Promise<SaveProfileResponse> {
+    const res = await fetch("/api/profiles/save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return (await res.json()) as SaveProfileResponse;
+  },
+
+  async importProfileDraft(
+    payload: ImportDraftPayload,
+  ): Promise<ImportDraftResponse> {
+    const res = await fetch("/api/profiles/import-draft", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return (await res.json()) as ImportDraftResponse;
+  },
+
+  async runDoctor(): Promise<DoctorReport> {
+    const res = await fetch("/api/doctor");
+    return (await res.json()) as DoctorReport;
   },
 
   async listSchemas(): Promise<SchemasResponse> {
