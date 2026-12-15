@@ -3,6 +3,11 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("cvAgent", {
   getConfig: () => ipcRenderer.invoke("cv:get-config"),
   listProfiles: () => ipcRenderer.invoke("cv:list-profiles"),
+  getProfile: (id) => ipcRenderer.invoke("cv:get-profile", id),
+  validateProfile: (profile) => ipcRenderer.invoke("cv:validate-profile", profile),
+  saveProfile: (payload) => ipcRenderer.invoke("cv:save-profile", payload),
+  importProfileDraft: (payload) => ipcRenderer.invoke("cv:import-profile-draft", payload),
+  runDoctor: () => ipcRenderer.invoke("cv:doctor"),
   listSchemas: () => ipcRenderer.invoke("cv:list-schemas"),
   importProfile: () => ipcRenderer.invoke("cv:import-profile"),
   analyze: (payload) => ipcRenderer.invoke("cv:analyze", payload),

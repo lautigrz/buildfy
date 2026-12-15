@@ -5,8 +5,10 @@ import {
   ChevronDown,
   CircleAlert,
   Eraser,
+  FilePlus2,
   FileText,
   Loader2,
+  Pencil,
   Plus,
   ScanSearch,
   SlidersHorizontal,
@@ -67,6 +69,8 @@ interface BriefPanelProps {
   profileId: string | null;
   onProfileChange: (id: string) => void;
   onImportProfile: () => void;
+  onEditProfile: () => void;
+  onCreateOrImportProfile: () => void;
   schemas: CvSchemaPreset[];
   schemaId: CvSchemaId;
   selectedSections: CvSectionKey[];
@@ -194,6 +198,8 @@ export function BriefPanel({
   profileId,
   onProfileChange,
   onImportProfile,
+  onEditProfile,
+  onCreateOrImportProfile,
   schemas,
   schemaId,
   selectedSections,
@@ -285,22 +291,60 @@ export function BriefPanel({
                 <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               </div>
 
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    className="btn-press size-9 shrink-0 rounded-lg"
-                    onClick={onImportProfile}
-                    disabled={profilesLoading}
-                    aria-label="Importar JSON"
-                  >
-                    <Plus className="size-3.5" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Importar perfil JSON</TooltipContent>
-              </Tooltip>
+              <div className="flex items-center gap-1">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      className="btn-press h-9 w-8 shrink-0 rounded-lg"
+                      onClick={onEditProfile}
+                      disabled={profilesLoading || !profileId || busy}
+                      aria-label="Editar perfil"
+                    >
+                      <Pencil className="size-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Editar perfil actual</TooltipContent>
+                </Tooltip>
+
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      className="btn-press h-9 w-8 shrink-0 rounded-lg"
+                      onClick={onCreateOrImportProfile}
+                      disabled={profilesLoading || busy}
+                      aria-label="Crear o importar CV"
+                    >
+                      <FilePlus2 className="size-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    Crear perfil o importar desde PDF/texto
+                  </TooltipContent>
+                </Tooltip>
+
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      className="btn-press h-9 w-8 shrink-0 rounded-lg"
+                      onClick={onImportProfile}
+                      disabled={profilesLoading || busy}
+                      aria-label="Importar JSON"
+                    >
+                      <Plus className="size-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Importar perfil JSON</TooltipContent>
+                </Tooltip>
+              </div>
             </div>
           </div>
 

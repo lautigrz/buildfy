@@ -1,5 +1,6 @@
 import { FileCheck2 } from "lucide-react";
 
+import { DoctorDialog } from "@/components/doctor-dialog";
 import { ModelBadge } from "@/components/model-badge";
 import type { ConfigResponse } from "@/types/cv-agent";
 
@@ -34,15 +35,18 @@ export function TopBar({
           </span>
         </div>
 
-        <ModelBadge
-          config={config}
-          loading={configLoading}
-          provider={provider}
-          model={model}
-          onProviderChange={onProviderChange}
-          onModelChange={onModelChange}
-          onRefresh={onRefreshConfig}
-        />
+        <div className="flex items-center gap-2">
+          <DoctorDialog />
+          <ModelBadge
+            config={config}
+            loading={configLoading}
+            provider={provider}
+            model={model}
+            onProviderChange={onProviderChange}
+            onModelChange={onModelChange}
+            onRefresh={onRefreshConfig}
+          />
+        </div>
       </div>
     </header>
   );

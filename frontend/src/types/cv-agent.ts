@@ -367,6 +367,191 @@ export interface ImportProfileResponse {
   error?: string;
 }
 
+export interface ProfilePersonal {
+  name: string;
+  email: string;
+  phone?: string | null;
+  location?: string | null;
+  linkedin?: string | null;
+  github?: string | null;
+  portfolio?: string | null;
+  availability?: string | null;
+  availability_en?: string | null;
+}
+
+export interface ProfileResponsibility {
+  id?: string | null;
+  text: string;
+  tags: string[];
+}
+
+export interface ProfileAchievement {
+  id?: string | null;
+  text: string;
+  tags: string[];
+  metrics?: string[] | null;
+}
+
+export interface ProfileExperience {
+  id?: string | null;
+  company: string;
+  company_en?: string | null;
+  title: string;
+  title_en?: string | null;
+  start: string;
+  end?: string | null;
+  location?: string | null;
+  achievements: ProfileAchievement[];
+  responsibilities: ProfileResponsibility[];
+}
+
+export interface ProfileProject {
+  id?: string | null;
+  name: string;
+  name_en?: string | null;
+  description: string;
+  technologies: string[];
+  link?: string | null;
+  highlights: string[];
+}
+
+export type SkillProficiency = "proven" | "basic" | "unspecified";
+
+export interface ProfileSkillEntry {
+  id?: string | null;
+  name: string;
+  category: string;
+  concept?: string | null;
+  synonyms: string[];
+  proficiency: SkillProficiency;
+  evidence_ids: string[];
+}
+
+export interface ProfileSkills {
+  languages?: string[];
+  frameworks?: string[];
+  cloud?: string[];
+  databases?: string[];
+  tools?: string[];
+  [category: string]: string[] | undefined;
+}
+
+export interface ProfileEducation {
+  id?: string | null;
+  institution: string;
+  institution_en?: string | null;
+  degree: string;
+  degree_en?: string | null;
+  dates?: string | null;
+  location?: string | null;
+  details?: string | null;
+}
+
+export interface ProfileCertification {
+  id?: string | null;
+  name: string;
+  name_en?: string | null;
+  issuer?: string | null;
+  issuer_en?: string | null;
+  date?: string | null;
+  link?: string | null;
+}
+
+export interface ProfileLanguage {
+  id?: string | null;
+  name: string;
+  name_en?: string | null;
+  level: string;
+  level_en?: string | null;
+}
+
+export interface ProfileReference {
+  id?: string | null;
+  name: string;
+  role?: string | null;
+  role_en?: string | null;
+  company?: string | null;
+  company_en?: string | null;
+  contact?: string | null;
+}
+
+export interface ProfileData {
+  schema_version?: 1 | 2;
+  default_schema?: CvSchemaId | null;
+  personal: ProfilePersonal;
+  summary_base: string;
+  experience: ProfileExperience[];
+  projects: ProfileProject[];
+  skills?: ProfileSkills;
+  skill_entries: ProfileSkillEntry[];
+  education: ProfileEducation[];
+  certifications: ProfileCertification[];
+  languages: ProfileLanguage[];
+  references: ProfileReference[];
+}
+
+export interface ProfileDetailResponse {
+  ok: boolean;
+  entry?: ProfileSummary | null;
+  profile?: ProfileData | null;
+  error?: string;
+}
+
+export interface ProfileValidationError {
+  field: string;
+  message: string;
+}
+
+export interface ValidateProfileResponse {
+  ok: boolean;
+  errors: ProfileValidationError[];
+  profile?: ProfileData | null;
+}
+
+export interface SaveProfilePayload {
+  profile: ProfileData;
+  id?: string;
+  filename?: string;
+}
+
+export interface SaveProfileResponse {
+  ok: boolean;
+  entry?: ProfileSummary | null;
+  profile?: ProfileData | null;
+  error?: string;
+}
+
+export interface ImportDraftPayload {
+  text?: string;
+  pdfBase64?: string;
+  provider?: string;
+  model?: string;
+}
+
+export interface ImportDraftResponse {
+  ok: boolean;
+  profile?: ProfileData | null;
+  warnings: string[];
+  extracted_chars: number;
+  error?: string;
+}
+
+export type DoctorCheckStatus = "ok" | "warning" | "error";
+
+export interface DoctorCheck {
+  id: string;
+  label: string;
+  status: DoctorCheckStatus;
+  detail: string;
+}
+
+export interface DoctorReport {
+  ok: boolean;
+  checks: DoctorCheck[];
+  summary: string;
+  error?: string;
+}
+
 export interface ConfigResponse {
   ok: boolean;
   provider?: string;
@@ -431,6 +616,13 @@ export interface SavePdfResponse {
 export interface CvAgentApi {
   getConfig: () => Promise<ConfigResponse>;
   listProfiles: () => Promise<ProfilesResponse>;
+  getProfile: (id: string) => Promise<ProfileDetailResponse>;
+  validateProfile: (profile: ProfileData) => Promise<ValidateProfileResponse>;
+  saveProfile: (payload: SaveProfilePayload) => Promise<SaveProfileResponse>;
+  importProfileDraft: (
+    payload: ImportDraftPayload,
+  ) => Promise<ImportDraftResponse>;
+  runDoctor: () => Promise<DoctorReport>;
   listSchemas?: () => Promise<SchemasResponse>;
   importProfile: () => Promise<ImportProfileResponse>;
   analyze: (payload: AnalyzePayload) => Promise<AnalyzeResponse>;
