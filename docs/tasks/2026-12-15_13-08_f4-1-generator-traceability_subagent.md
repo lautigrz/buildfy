@@ -1,0 +1,28 @@
+# Registro de tarea: [F4.1] Trazabilidad por source_ids en CvGenerator y validador de procedencia
+
+- **Qué se hizo:**
+  - Se extendió `src/schema.py` de forma retrocompatible con:
+    - `TailoredBullet` (`text`, `source_ids`, `keywords_used`), `TraceabilitySource`, `TraceabilityEntry`, `TraceabilityReport`, junto con los helpers `bullet_text`, `bullet_source_ids` y la propiedad `bullet_texts` en `TailoredExperience` y `TailoredProject`.
+    - Campos de trazabilidad en `TailoredCV` (`summary_source_ids`), `TailoredExperience` (`source_experience_id`, `bullets: list[str | TailoredBullet]`), `TailoredProject` (`source_project_id`, `bullets: list[str | TailoredBullet]`) y `TailoredSkillGroup` / `SkillGroup` (`source_skill_ids`).
+  - Se actualizaron `src/ats.py`, `src/feedback.py` y `src/tailor.py` para consumir `bullet_texts` / `bullet_text` sin romper compatibilidad con `TailoredBullet` ni tests existentes.
+  - Se actualizó `src/render.py` (`_flatten_bullet`, `_serialize_for_typst` en `_prepare_workdir`) para aplanar cualquier `TailoredBullet` a string plano al serializar `data.json` hacia `templates/cv.typ`, preservando el diseño de 1 página A4 sin cambios en la plantilla.
+  - Se implementó el validador determinístico de procedencia en `src/tailor.py` (`validate_provenance`, `_collect_provenance_violations`, `_basic_skill_violations`) integrado en `validate_against_profile`, rechazando:
+    - Todo `source_id` citado que no exista en `NormalizedProfile.id_index`.
+    - Contaminación cruzada entre experiencias (`exp_X` citando IDs de `exp_Y` o de otras entidades) y entre proyectos.
+    - Afirmaciones de dominio avanzado o liderazgo asociadas a skills con `proficiency == "basic"` (ej. `"experto"`, `"avanzado"`, `"arquitecto"`, `"lideró"`, `"maestría"`, `"senior"`).
+  - Se creó `src/pipeline/generator.py` (`CvGenerator`, `generate_cv`, `CvGenerationOutput`, `GeneratorError`, `build_traceability_report`, `build_generator_system_prompt`, `build_generator_user_prompt`) y se exportaron sus piezas clave en `src/pipeline/__init__.py`, consumiendo `JobAnalysis` + `MatchReport` + `Profile` normalizado (`normalize_profile`), generando `TailoredCV` con `source_ids` y construyendo `TraceabilityReport` emparejado al CV madre.
+  - Se creó `tests/test_generator_traceability.py` cubriendo compatibilidad retroactiva, rechazo de `source_ids` inexistentes, rechazo de contaminación cruzada entre experiencias y proyectos, rechazo de exageraciones sobre skills `basic`, construcción de `TraceabilityReport`, flujo de `CvGenerator` con reintentos/caché/fallback y renderizado Typst a 1 página A4 con `TailoredBullet`.
+- **Quién la realizó:** Subagente `F4.1 Traceability Engineer`.
+- **Qué modelo realizó el cambio:** `Gemini 4 Neon (Medium)`.
+- **Qué cambios aplicó:**
+  - Modificado: `src/schema.py`
+  - Modificado: `src/tailor.py`
+  - Modificado: `src/ats.py`
+  - Modificado: `src/feedback.py`
+  - Modificado: `src/render.py`
+  - Creado: `src/pipeline/generator.py`
+  - Modificado: `src/pipeline/__init__.py`
+  - Creado: `tests/test_generator_traceability.py`
+  - Creado: `docs/tasks/2026-12-15_13-08_f4-1-generator-traceability_subagent.md`
+  - Verificación ejecutada: `e:\workspace-python\buildfy\.venv\Scripts\python.exe -m pytest` (`256 passed in 12.39s`).
+- **Cuánto tardó:** ~10 minutos (2026-12-15 12:58 - 13:08 -03:00).

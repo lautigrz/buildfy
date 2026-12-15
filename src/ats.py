@@ -695,14 +695,14 @@ def _ratio(part: int, total: int) -> float:
 def _cv_text(cv: TailoredCV) -> str:
     parts: list[str] = [cv.summary]
     for role in cv.experience:
-        parts.extend([role.company, role.title, *role.bullets])
+        parts.extend([role.company, role.title, *role.bullet_texts])
     for project in cv.projects:
         parts.extend(
             [
                 project.name,
                 project.description or "",
                 *project.technologies,
-                *project.bullets,
+                *project.bullet_texts,
             ]
         )
     for group in cv.skills:
@@ -718,8 +718,8 @@ def _cv_text(cv: TailoredCV) -> str:
 
 def _facts_component(cv: TailoredCV) -> ScoreComponent:
     bullets = [
-        *[bullet for role in cv.experience for bullet in role.bullets],
-        *[bullet for project in cv.projects for bullet in project.bullets],
+        *[bullet for role in cv.experience for bullet in role.bullet_texts],
+        *[bullet for project in cv.projects for bullet in project.bullet_texts],
     ]
     quantified = [bullet for bullet in bullets if re.search(r"\d", bullet)]
     if not bullets:

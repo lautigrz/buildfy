@@ -51,14 +51,14 @@ def _matched_terms(items: list[str], normalized_job: str) -> list[str]:
 def _cv_text(cv: TailoredCV) -> str:
     parts: list[str] = [cv.summary]
     for role in cv.experience:
-        parts.extend([role.company, role.title, *role.bullets])
+        parts.extend([role.company, role.title, *role.bullet_texts])
     for project in cv.projects:
         parts.extend(
             [
                 project.name,
                 project.description or "",
                 *project.technologies,
-                *project.bullets,
+                *project.bullet_texts,
             ]
         )
     for group in cv.skills:
