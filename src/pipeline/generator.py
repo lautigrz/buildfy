@@ -7,9 +7,12 @@ import json
 import os
 import time
 from collections.abc import Mapping
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import ValidationError
+
+if TYPE_CHECKING:
+    from src.pipeline.auditor import AuditFixRequest
 
 from src.cv_schemas import ResolvedSchema, resolve_schema
 from src.pipeline.base import StageError, StageResult, _generate_kwargs
@@ -45,6 +48,7 @@ from src.schema import (
     bullet_text,
 )
 from src.tailor import (
+    _audit_fix_context,
     _cap_skill_and_certification_lists,
     _clamp_raw_summary,
     _company_context,
@@ -296,6 +300,7 @@ def build_generator_user_prompt(
     lang: Literal["es", "en"] | None = None,
     company: CompanyBrief | None = None,
     schema: ResolvedSchema | None = None,
+    fix_request: AuditFixRequest | None = None,
 ) -> str:
     """Construye el prompt de usuario integrando JobAnalysis, MatchReport y perfil normalizado."""
     normalized = _ensure_normalized_profile(profile)
@@ -318,6 +323,7 @@ def build_generator_user_prompt(
     company_block = _company_context(company) if company is not None else ""
     taxonomy_block = _keyword_taxonomy_context(match_report.keyword_analysis)
     basic_skills_block = _basic_skills_context(normalized)
+    fix_block = _audit_fix_context(fix_request)
 
     disabled = [key for key in active_schema.labels_es if not active_schema.has_section(key) and key != "availability"]
     schema_lines = [
@@ -364,7 +370,7 @@ def build_generator_user_prompt(
         "<descripcion_puesto>\n"
         f"{effective_job}\n"
         "</descripcion_puesto>\n\n"
-        f"{company_block}{taxonomy_block}{basic_skills_block}"
+        f"{company_block}{taxonomy_block}{basic_skills_block}{fix_block}"
         f"{language_instruction}\n"
         "Priorizá los IDs ordenados en `selection_plan` sin inventar entidades ni métricas.\n"
         "Incluí `summary_source_ids`, `source_experience_id`, `source_project_id`, "
@@ -498,6 +504,7 @@ class CvGenerator:
         lang: Literal["es", "en"] | None = None,
         company: CompanyBrief | None = None,
         schema: ResolvedSchema | None = None,
+        fix_request: AuditFixRequest | None = None,
         client: LLMProvider | None = None,
         provider: str | None = None,
         model: str | None = None,
@@ -560,7 +567,12 @@ class CvGenerator:
 
         effective_use_cache = self.use_cache if use_cache is None else use_cache
         effective_cache = cache if cache is not None else self.cache
-        active_cache = effective_cache if effective_use_cache else None
+        # En reintentos de reparación evitamos leer o sobreescribir el caché del borrador previo.
+        active_cache = (
+            effective_cache
+            if (effective_use_cache and fix_request is None)
+            else None
+        )
         cache_key: str | None = None
         if active_cache is not None:
             cache_key = StageCache.make_key(
@@ -608,6 +620,7 @@ class CvGenerator:
             lang=lang,
             company=company,
             schema=active_schema,
+            fix_request=fix_request,
         )
 
         last_error = ""
@@ -699,6 +712,7 @@ def generate_cv(
     lang: Literal["es", "en"] | None = None,
     company: CompanyBrief | None = None,
     schema: ResolvedSchema | None = None,
+    fix_request: AuditFixRequest | None = None,
     client: LLMProvider | None = None,
     provider: str | None = None,
     model: str | None = None,
@@ -727,6 +741,7 @@ def generate_cv(
         lang=lang,
         company=company,
         schema=schema,
+        fix_request=fix_request,
     )
 
 

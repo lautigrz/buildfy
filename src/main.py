@@ -26,7 +26,16 @@ from src.cv_schemas import (
 from src.env import load_dotenv_if_present
 from src.feedback import build_feedback
 from src.judge import AtsJudgment, judge_cv
-from src.pipeline.base import StageError
+from src.pipeline.auditor import (
+    MAX_AUTO_REPAIR_ATTEMPTS,
+    AuditFixRequest,
+    AuditIssue,
+    AuditReport,
+    audit_cv,
+    build_audit_fix_request,
+    compute_resolved_issues,
+)
+from src.pipeline.base import StageError, StageResult
 from src.pipeline.cache import StageCache
 from src.pipeline.generator import build_traceability_report
 from src.pipeline.job_analyzer import JobAnalysis, analyze_job
@@ -161,10 +170,28 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--judge",
         action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Evalúa el PDF final con la auditoría y el juez ATS independiente (LLM). "
+            "Usá --no-judge para omitirlos."
+        ),
+    )
+    parser.add_argument(
+        "--audit",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Alias de --judge/--no-judge para activar u omitir la auditoría post-generación "
+            "(--no-audit)."
+        ),
+    )
+    parser.add_argument(
+        "--auto-repair",
+        action=argparse.BooleanOptionalAction,
         default=True,
         help=(
-            "Evalúa el PDF final con un juez ATS independiente (LLM). "
-            "Usá --no-judge para omitirlo."
+            "Ejecuta hasta 1 reintento automático de corrección si la auditoría detecta "
+            "hallazgos críticos corregibles. Usá --no-auto-repair para omitirlo."
         ),
     )
     parser.add_argument(
@@ -501,6 +528,138 @@ def _build_traceability(
         return None
 
 
+def _safe_extract_text(pdf_path: Path) -> str | None:
+    try:
+        return extract_text(pdf_path)
+    except (AtsError, OSError):
+        return None
+
+
+def _generate_render_and_verify(
+    *,
+    job_description: str,
+    profile: Profile,
+    out_path: Path,
+    template_path: Path,
+    schema: ResolvedSchema,
+    company: CompanyBrief | None,
+    tailor_kwargs: dict[str, Any],
+    keep_json: bool,
+    progress: bool,
+    fix_request: AuditFixRequest | None = None,
+) -> tuple[TailoredCV, Path | None, dict[str, Any], TraceabilityReport | None, AtsReport]:
+    is_repair = fix_request is not None
+    _emit_progress(
+        progress,
+        "llm",
+        (
+            "Regenerando el CV para corregir hallazgos de auditoría"
+            if is_repair
+            else "Generando el CV con el modelo configurado"
+        ),
+        status="active",
+        cached=False if is_repair else None,
+    )
+    call_kwargs = (
+        {**tailor_kwargs, "fix_request": fix_request}
+        if is_repair
+        else tailor_kwargs
+    )
+    cv = tailor_cv(job_description, profile, **call_kwargs)
+    payload = build_payload(profile, cv, schema=schema)
+
+    _emit_progress(
+        progress,
+        "rendering",
+        (
+            "Recomponiendo el PDF en una página con Typst"
+            if is_repair
+            else "Componiendo el PDF en una página con Typst"
+        ),
+        status="active",
+        cached=False if is_repair else None,
+    )
+    fit = render_cv_single_page(payload, out_path, template_path)
+    rendered_cv = TailoredCV.model_validate(
+        {
+            key: value
+            for key, value in fit.data.items()
+            if key not in {"personal", "layout", "schema"}
+        },
+        context={"enabled_sections": set(schema.sections)},
+    )
+    filter_keywords_to_cv(rendered_cv)
+    fit.data["ats_keywords_matched"] = rendered_cv.ats_keywords_matched
+    json_path = _save_json(fit.data, out_path) if keep_json else None
+    feedback = build_feedback(
+        profile,
+        rendered_cv,
+        job_description,
+        company=company,
+        schema=schema,
+    )
+    traceability = _build_traceability(rendered_cv, profile)
+
+    _emit_progress(
+        progress,
+        "ats",
+        (
+            "Re-verificando texto, secciones y keywords"
+            if is_repair
+            else "Verificando texto, secciones y keywords"
+        ),
+        status="active",
+        cached=False if is_repair else None,
+    )
+    report = verify_ats(
+        out_path,
+        profile.personal,
+        rendered_cv,
+        profile=profile,
+        job_description=job_description,
+        schema=schema,
+    )
+    return rendered_cv, json_path, feedback, traceability, report
+
+
+def _run_audit_step(
+    rendered_cv: TailoredCV,
+    profile: Profile,
+    *,
+    job_analysis: JobAnalysis | None,
+    match_report: MatchReport | None,
+    traceability: TraceabilityReport | None,
+    report: AtsReport,
+    out_path: Path,
+    job_description: str,
+    schema: ResolvedSchema,
+    provider: str | None,
+    model: str | None,
+    cache: StageCache,
+) -> tuple[AuditReport, bool, int | None]:
+    audit_result = audit_cv(
+        rendered_cv,
+        profile,
+        job_analysis,
+        match_report=match_report,
+        traceability=traceability,
+        ats_report=report,
+        pdf_text=_safe_extract_text(out_path),
+        job_description=job_description,
+        schema=schema,
+        provider=provider,
+        model=model,
+        cache=cache,
+    )
+    if isinstance(audit_result, StageResult):
+        return (
+            audit_result.data,
+            audit_result.metrics.cached,
+            audit_result.metrics.elapsed_ms,
+        )
+    return audit_result, bool(getattr(audit_result, "cached", False)), None
+
+
 def _write_result(
     path: Path,
     out_path: Path,
@@ -515,6 +674,10 @@ def _write_result(
     job_analysis: JobAnalysis | None = None,
     match_report: MatchReport | None = None,
     traceability: TraceabilityReport | None = None,
+    audit_report: AuditReport | None = None,
+    auto_repaired: bool = False,
+    auto_repair_attempts: int = 0,
+    resolved_issues: Sequence[AuditIssue] = (),
 ) -> None:
     primary_score = (
         judgment.score
@@ -542,6 +705,16 @@ def _write_result(
             if resolved_traceability is not None
             else None
         ),
+        "audit": (
+            audit_report.model_dump(mode="json")
+            if audit_report is not None
+            else None
+        ),
+        "auto_repaired": auto_repaired,
+        "auto_repair_attempts": auto_repair_attempts,
+        "resolved_issues": [
+            issue.model_dump(mode="json") for issue in resolved_issues
+        ],
         "keywords": report.matched_keywords,
         "missing_keywords": report.missing_keywords,
         "gaps": cv.gaps,
@@ -578,6 +751,10 @@ def _print_result(
     report: AtsReport,
     json_path: Path | None,
     judgment: AtsJudgment | None = None,
+    audit_report: AuditReport | None = None,
+    auto_repaired: bool = False,
+    auto_repair_attempts: int = 0,
+    resolved_issues: Sequence[AuditIssue] = (),
 ) -> None:
     print(f"PDF generado: {out_path.resolve()}")
     if json_path is not None:
@@ -595,6 +772,22 @@ def _print_result(
 
     print()
     print(report.summary())
+    if audit_report is not None and audit_report.evaluated:
+        status_label = "APROBADA" if audit_report.passed else "CON HALLAZGOS"
+        print(
+            f"Auditoría de calidad CV: {audit_report.document_ats_score}/100 ({status_label})"
+        )
+        if auto_repair_attempts > 0:
+            if auto_repaired:
+                print(
+                    f"Autocorrección post-auditoría: {len(resolved_issues)} hallazgo(s) "
+                    f"crítico(s) resuelto(s) en {auto_repair_attempts} reintento."
+                )
+            else:
+                print(
+                    "Autocorrección post-auditoría: se ejecutó 1 reintento, pero "
+                    "persisten hallazgos críticos."
+                )
     if judgment is not None:
         print()
         if judgment.evaluated and judgment.score is not None:
@@ -696,11 +889,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 provider=args.provider,
                 model=args.model,
             )
-        _emit_progress(
-            args.progress,
-            "llm",
-            "Generando el CV con el modelo configurado",
-        )
         tailor_kwargs: dict[str, Any] = {
             "provider": args.provider,
             "model": args.model,
@@ -716,48 +904,130 @@ def main(argv: Sequence[str] | None = None) -> int:
             tailor_kwargs["schema"] = schema
         if match_report is not None:
             tailor_kwargs["match_report"] = match_report
-        cv = tailor_cv(job_description, profile, **tailor_kwargs)
-        payload = build_payload(profile, cv, schema=schema)
-        _emit_progress(
-            args.progress,
-            "rendering",
-            "Componiendo el PDF en una página con Typst",
+
+        rendered_cv, json_path, feedback, traceability, report = (
+            _generate_render_and_verify(
+                job_description=job_description,
+                profile=profile,
+                out_path=args.out,
+                template_path=args.template,
+                schema=schema,
+                company=company,
+                tailor_kwargs=tailor_kwargs,
+                keep_json=args.keep_json,
+                progress=args.progress,
+            )
         )
-        fit = render_cv_single_page(payload, args.out, args.template)
-        rendered_cv = TailoredCV.model_validate(
-            {
-                key: value
-                for key, value in fit.data.items()
-                if key not in {"personal", "layout", "schema"}
-            },
-            context={"enabled_sections": set(schema.sections)},
-        )
-        filter_keywords_to_cv(rendered_cv)
-        fit.data["ats_keywords_matched"] = rendered_cv.ats_keywords_matched
-        json_path = _save_json(fit.data, args.out) if args.keep_json else None
-        feedback = build_feedback(
-            profile,
-            rendered_cv,
-            job_description,
-            company=company,
-            schema=schema,
-        )
-        traceability = _build_traceability(rendered_cv, profile)
-        _emit_progress(
-            args.progress,
-            "ats",
-            "Verificando texto, secciones y keywords",
-        )
-        report = verify_ats(
-            args.out,
-            profile.personal,
-            rendered_cv,
-            profile=profile,
-            job_description=job_description,
-            schema=schema,
-        )
+
+        audit_enabled = not (args.judge is False or args.audit is False)
+        audit_report: AuditReport | None = None
+        auto_repair_attempts = 0
+        resolved_issues: list[AuditIssue] = []
+
+        if audit_enabled:
+            _emit_progress(
+                args.progress,
+                "auditing",
+                "Auditando fidelidad, trazabilidad y calidad ATS",
+                status="active",
+            )
+            audit_report, audit_cached, audit_elapsed_ms = _run_audit_step(
+                rendered_cv,
+                profile,
+                job_analysis=job_analysis,
+                match_report=match_report,
+                traceability=traceability,
+                report=report,
+                out_path=args.out,
+                job_description=job_description,
+                schema=schema,
+                provider=args.judge_provider or args.provider,
+                model=args.judge_model or args.model,
+                cache=stage_cache,
+            )
+            initial_audit = audit_report
+            fix_request = (
+                build_audit_fix_request(audit_report, attempt=1)
+                if args.auto_repair
+                else None
+            )
+            while (
+                fix_request is not None
+                and auto_repair_attempts < MAX_AUTO_REPAIR_ATTEMPTS
+            ):
+                auto_repair_attempts += 1
+                _emit_progress(
+                    args.progress,
+                    "auditing",
+                    (
+                        f"Autocorrigiendo {len(fix_request.issues)} hallazgo(s) crítico(s) "
+                        f"(intento {auto_repair_attempts}/{MAX_AUTO_REPAIR_ATTEMPTS})"
+                    ),
+                    status="active",
+                    cached=False,
+                )
+                rendered_cv, json_path, feedback, traceability, report = (
+                    _generate_render_and_verify(
+                        job_description=job_description,
+                        profile=profile,
+                        out_path=args.out,
+                        template_path=args.template,
+                        schema=schema,
+                        company=company,
+                        tailor_kwargs=tailor_kwargs,
+                        keep_json=args.keep_json,
+                        progress=args.progress,
+                        fix_request=fix_request,
+                    )
+                )
+                _emit_progress(
+                    args.progress,
+                    "auditing",
+                    "Re-auditando el CV corregido",
+                    status="active",
+                    cached=False,
+                )
+                audit_report, audit_cached, re_elapsed_ms = _run_audit_step(
+                    rendered_cv,
+                    profile,
+                    job_analysis=job_analysis,
+                    match_report=match_report,
+                    traceability=traceability,
+                    report=report,
+                    out_path=args.out,
+                    job_description=job_description,
+                    schema=schema,
+                    provider=args.judge_provider or args.provider,
+                    model=args.judge_model or args.model,
+                    cache=stage_cache,
+                )
+                if audit_elapsed_ms is not None and re_elapsed_ms is not None:
+                    audit_elapsed_ms += re_elapsed_ms
+                elif re_elapsed_ms is not None:
+                    audit_elapsed_ms = re_elapsed_ms
+                resolved_issues = compute_resolved_issues(initial_audit, audit_report)
+                # Tope estricto: nunca superar 1 reintento aunque persistan hallazgos críticos.
+                fix_request = None
+
+            final_cached = bool(audit_cached and auto_repair_attempts == 0)
+            audit_msg = (
+                f"Auditoría completada ({audit_report.document_ats_score}/100 · {len(resolved_issues)} corregido(s))"
+                if auto_repair_attempts > 0
+                else f"Auditoría completada ({audit_report.document_ats_score}/100)"
+            )
+            _emit_progress(
+                args.progress,
+                "auditing",
+                audit_msg,
+                cached=final_cached,
+                duration_ms=audit_elapsed_ms,
+                status="cached" if final_cached else "completed",
+            )
+
+        auto_repaired = bool(auto_repair_attempts > 0 and resolved_issues)
+
         judgment: AtsJudgment | None = None
-        if args.judge:
+        if audit_enabled:
             _emit_progress(
                 args.progress,
                 "judge",
@@ -801,9 +1071,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             job_analysis=job_analysis,
             match_report=match_report,
             traceability=traceability,
+            audit_report=audit_report,
+            auto_repaired=auto_repaired,
+            auto_repair_attempts=auto_repair_attempts,
+            resolved_issues=resolved_issues,
         )
     _emit_progress(args.progress, "done", "PDF generado y verificado")
-    _print_result(args.out, rendered_cv, report, json_path, judgment=judgment)
+    _print_result(
+        args.out,
+        rendered_cv,
+        report,
+        json_path,
+        judgment=judgment,
+        audit_report=audit_report,
+        auto_repaired=auto_repaired,
+        auto_repair_attempts=auto_repair_attempts,
+        resolved_issues=resolved_issues,
+    )
     return 0 if report.passed else 1
 
 

@@ -86,6 +86,7 @@ from src.tailor import (
 AUDITOR_STAGE = "cv_auditing"
 AUDITOR_SCHEMA_VERSION = "1.0"
 AUDITOR_TOOL_NAME = "submit_cv_audit"
+MAX_AUTO_REPAIR_ATTEMPTS = 1
 
 AuditSeverity = Literal["critical", "warning", "info"]
 AuditCategory = Literal[
@@ -232,6 +233,84 @@ class AuditReport(_StrictModel):
     cached: bool = False
     error: str | None = None
     caps_applied: list[str] = Field(default_factory=list)
+
+
+class AuditFixRequest(_StrictModel):
+    """Solicitud estructurada de autocorrección post-auditoría para el generador."""
+
+    issues: list[AuditIssue] = Field(default_factory=list)
+    instructions: list[str] = Field(default_factory=list)
+    attempt: int = Field(default=1, ge=1)
+
+
+def _issue_identity(issue: AuditIssue) -> tuple[str, str, str]:
+    return (
+        issue.category,
+        _normalize(issue.location),
+        _normalize(issue.explanation),
+    )
+
+
+def build_audit_fix_request(
+    audit_report: AuditReport,
+    *,
+    attempt: int = 1,
+) -> AuditFixRequest | None:
+    """Construye una solicitud de reparación a partir de hallazgos críticos accionables."""
+    fixable_issues: list[AuditIssue] = []
+    instructions: list[str] = []
+    seen_instructions: set[str] = set()
+
+    for issue in audit_report.issues:
+        if issue.severity != "critical":
+            continue
+        fix = issue.suggested_fix.strip()
+        if not fix:
+            continue
+        fixable_issues.append(issue)
+        instruction = (
+            f"[{issue.category} @ {issue.location}] {issue.explanation} "
+            f"-> Corrección: {fix}"
+        )
+        norm_inst = _normalize(instruction)
+        if norm_inst not in seen_instructions:
+            seen_instructions.add(norm_inst)
+            instructions.append(instruction)
+
+    if not fixable_issues:
+        return None
+
+    return AuditFixRequest(
+        issues=fixable_issues,
+        instructions=instructions,
+        attempt=max(1, attempt),
+    )
+
+
+def compute_resolved_issues(
+    before: AuditReport,
+    after: AuditReport,
+) -> list[AuditIssue]:
+    """Devuelve los hallazgos críticos de `before` que ya no aparecen en `after`."""
+    if not before.evaluated or not after.evaluated:
+        return []
+
+    after_critical_keys = {
+        _issue_identity(issue)
+        for issue in after.issues
+        if issue.severity == "critical"
+    }
+    resolved: list[AuditIssue] = []
+    seen: set[tuple[str, str, str]] = set()
+    for issue in before.issues:
+        if issue.severity != "critical":
+            continue
+        key = _issue_identity(issue)
+        if key in seen or key in after_critical_keys:
+            continue
+        seen.add(key)
+        resolved.append(issue)
+    return resolved
 
 
 def _ensure_normalized_profile(
@@ -1924,13 +2003,17 @@ __all__ = [
     "AUDITOR_STAGE",
     "AUDITOR_SYSTEM_PROMPT",
     "AUDITOR_TOOL_NAME",
+    "MAX_AUTO_REPAIR_ATTEMPTS",
     "AuditCategory",
+    "AuditFixRequest",
     "AuditIssue",
     "AuditReport",
     "AuditRubric",
     "AuditSeverity",
     "CvAuditor",
     "audit_cv",
+    "build_audit_fix_request",
     "build_auditor_user_prompt",
     "calibrate_document_ats_score",
+    "compute_resolved_issues",
 ]

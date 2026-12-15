@@ -298,17 +298,26 @@ export interface AuditIssue {
   category?: string;
   location?: string | null;
   section?: string | null;
-  message: string;
+  explanation?: string;
+  suggested_fix?: string | null;
+  message?: string;
   suggestion?: string | null;
   source_ids?: string[];
 }
 
 export interface AuditReport {
+  evaluated?: boolean;
+  document_ats_score?: number | null;
   passed: boolean;
   score?: number | null;
   summary?: string | null;
   issues: AuditIssue[];
   recommendations?: string[];
+  provider?: string | null;
+  model?: string | null;
+  cached?: boolean;
+  error?: string | null;
+  caps_applied?: string[];
 }
 
 export interface CvResult {
@@ -322,6 +331,9 @@ export interface CvResult {
   match_report?: MatchReport | null;
   traceability?: TraceabilityReport | null;
   audit?: AuditReport | null;
+  auto_repaired?: boolean;
+  auto_repair_attempts?: number;
+  resolved_issues?: AuditIssue[];
   keywords: string[];
   missing_keywords: string[];
   gaps: string[];
@@ -434,6 +446,7 @@ export interface CvAgentApi {
     sections?: CvSectionKey[];
     includeTechLinks?: boolean;
     useJudge?: boolean;
+    autoRepair?: boolean;
   }) => Promise<GenerateResponse>;
   cancel: () => Promise<{ ok: boolean }>;
   listSamples?: () => Promise<SamplesResponse>;
