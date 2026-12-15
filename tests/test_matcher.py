@@ -12,11 +12,13 @@ from src.pipeline import (
     MATCHER_TOOL_NAME,
     JobAnalysis,
     JobRequirement,
+    KeywordAnalysis,
     MatchReport,
     RequirementMatch,
     ScoreBreakdown,
     SelectionPlan,
     StageCache,
+    classify_keywords,
     deterministic_prematch,
     match_profile_to_job,
 )
@@ -767,3 +769,197 @@ def test_v1_profile_input_is_normalized_automatically() -> None:
     assert result.data.requirement_matches[0].status == "direct"
     assert result.data.selection_plan.experience_ids
     assert result.data.selection_plan.skill_ids
+
+
+def test_keyword_analysis_classifies_all_four_categories() -> None:
+    profile = _sample_v2_profile()
+    job = _make_job(
+        [
+            JobRequirement(
+                id="req-py",
+                text="Experiencia con Python y FastAPI",
+                category="technical",
+                priority="must_have",
+                canonical_terms=["Python", "FastAPI"],
+            ),
+            JobRequirement(
+                id="req-pg",
+                text="Base de datos Postgres y modelo relacional",
+                category="technical",
+                priority="must_have",
+                canonical_terms=["Postgres", "relational db"],
+            ),
+            JobRequirement(
+                id="req-gcp",
+                text="Experiencia en Google Cloud Platform (GCP)",
+                category="technical",
+                priority="must_have",
+                canonical_terms=["GCP"],
+            ),
+            JobRequirement(
+                id="req-snow",
+                text="Experiencia con Snowflake y Rust",
+                category="technical",
+                priority="nice_to_have",
+                canonical_terms=["Snowflake", "Rust"],
+            ),
+        ],
+        ats_keywords=[
+            "Python",
+            "FastAPI",
+            "Postgres",
+            "relational db",
+            "GCP",
+            "Snowflake",
+            "Rust",
+        ],
+    )
+    client = StubMatcherClient(
+        [
+            {
+                "resolutions": [
+                    {
+                        "requirement_id": "req-gcp",
+                        "status": "related_non_equivalent",
+                        "matched_source_ids": ["skill_aws"],
+                        "matched_terms": ["AWS"],
+                        "rationale": "Posee AWS en cloud, no GCP.",
+                    },
+                    {
+                        "requirement_id": "req-snow",
+                        "status": "missing",
+                        "matched_source_ids": [],
+                        "matched_terms": [],
+                        "rationale": "Sin evidencia.",
+                    },
+                ]
+            }
+        ]
+    )
+
+    report = match_profile_to_job(job, profile, client=client, model="gpt-4o-mini").data
+    ka = report.keyword_analysis
+
+    assert isinstance(ka, KeywordAnalysis)
+    assert ka.exact == ["Python", "FastAPI"]
+    assert ka.equivalent == ["Postgres", "relational db"]
+    assert ka.semantic == ["GCP"]
+    assert ka.missing == ["Snowflake", "Rust"]
+
+    assert ka.category_for("Python") == "exact"
+    assert ka.category_for("Postgres") == "equivalent"
+    assert ka.category_for("GCP") == "semantic"
+    assert ka.category_for("Snowflake") == "missing"
+    assert "proj_api" in ka.evidence_for("Postgres")
+    assert "proj_api" in ka.evidence_for("relational db")
+    assert "skill_aws" in ka.evidence_for("GCP")
+    assert ka.evidence_for("Snowflake") == []
+
+
+def test_keyword_analysis_requires_evidence_ids_for_equivalent_and_rejects_overlap() -> None:
+    profile = _sample_v2_profile().model_copy(
+        update={
+            "skill_entries": [
+                *_sample_v2_profile().skill_entries,
+                SkillEntry(
+                    id="skill_nosql_unbacked",
+                    name="DocumentDB",
+                    category="databases",
+                    synonyms=["NoSqlStore"],
+                    proficiency="basic",
+                    evidence_ids=[],
+                ),
+            ]
+        },
+        deep=True,
+    )
+    job = _make_job(
+        [
+            JobRequirement(
+                id="req-cicd",
+                text="Automatización de pipelines CI/CD",
+                category="technical",
+                priority="must_have",
+                canonical_terms=["CI/CD"],
+            )
+        ],
+        ats_keywords=["NoSqlStore", "CI/CD"],
+    )
+    matches = [
+        RequirementMatch(
+            requirement_id="req-cicd",
+            requirement_text="Automatización de pipelines CI/CD",
+            priority="must_have",
+            status="equivalent",
+            matched_source_ids=["resp_k8s"],
+            matched_terms=["Kubernetes"],
+            resolved_by="llm",
+            allows_skill_claim=True,
+        )
+    ]
+
+    ka = classify_keywords(job, matches, profile)
+
+    # Sin evidence_ids prácticos, un sinónimo queda solo como contextual (`semantic`).
+    assert ka.semantic == ["NoSqlStore"]
+    # Equivalencia resuelta por LLM con source_id válido pasa a `equivalent`.
+    assert ka.equivalent == ["CI/CD"]
+    assert ka.evidence_for("CI/CD") == ["resp_k8s"]
+
+    with pytest.raises(ValidationError, match="más de una categoría"):
+        KeywordAnalysis(exact=["Python"], missing=["python"])
+
+
+def test_match_report_backward_compatibility_and_legacy_cache_backfill(
+    tmp_path: Path,
+) -> None:
+    legacy_report = MatchReport(
+        profile_fit_score=80,
+        fit_verdict="alto",
+        requirement_matches=[],
+        breakdown=ScoreBreakdown(
+            must_have_ratio=1.0,
+            nice_to_have_ratio=0.0,
+            keyword_coverage_ratio=1.0,
+        ),
+        selection_plan=SelectionPlan(),
+    )
+    assert isinstance(legacy_report.keyword_analysis, KeywordAnalysis)
+    assert legacy_report.keyword_analysis.exact == []
+
+    profile = _sample_v2_profile()
+    job = _make_job(
+        [
+            JobRequirement(
+                id="req-py",
+                text="Python",
+                category="technical",
+                priority="must_have",
+                canonical_terms=["Python"],
+            )
+        ],
+        ats_keywords=["Python", "Rust"],
+    )
+    cache = StageCache(root=tmp_path)
+    first = match_profile_to_job(job, profile, cache=cache, use_llm=False)
+
+    # Simula un payload antiguo en caché sin el campo `keyword_analysis`.
+    cache_files = list((tmp_path / MATCHER_STAGE).glob("*.json"))
+    assert len(cache_files) == 1
+    import json
+
+    raw_entry = json.loads(cache_files[0].read_text(encoding="utf-8"))
+    raw_entry.pop("keyword_analysis", None)
+    cache_files[0].write_text(json.dumps(raw_entry), encoding="utf-8")
+
+    cached = match_profile_to_job(
+        job,
+        profile,
+        client=NeverCallClient(),
+        cache=cache,
+        use_cache=True,
+        use_llm=False,
+    )
+    assert cached.metrics.cached is True
+    assert cached.data.keyword_analysis.exact == first.data.keyword_analysis.exact
+    assert cached.data.keyword_analysis.missing == ["Rust"]

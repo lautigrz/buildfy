@@ -228,6 +228,99 @@ class ScoreBreakdown(_StrictModel):
     missing_count: int = 0
 
 
+KeywordCategory = Literal["exact", "equivalent", "semantic", "missing"]
+
+
+class KeywordMatchDetail(_StrictModel):
+    """Detalle de clasificación de una keyword del puesto con sus evidencias."""
+
+    keyword: str
+    category: KeywordCategory
+    evidence_ids: list[str] = Field(default_factory=list)
+    matched_terms: list[str] = Field(default_factory=list)
+    rationale: str = ""
+
+    @field_validator("keyword")
+    @classmethod
+    def _require_keyword(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("keyword no puede estar vacío.")
+        return cleaned
+
+    @field_validator("evidence_ids", "matched_terms")
+    @classmethod
+    def _clean_detail_lists(cls, value: list[str]) -> list[str]:
+        return _dedupe_strs(value)
+
+    @field_validator("rationale")
+    @classmethod
+    def _clean_detail_rationale(cls, value: str) -> str:
+        return value.strip()
+
+
+class KeywordAnalysis(_StrictModel):
+    """Clasificación estricta de keywords del puesto en 4 categorías."""
+
+    exact: list[str] = Field(default_factory=list)
+    equivalent: list[str] = Field(default_factory=list)
+    semantic: list[str] = Field(default_factory=list)
+    missing: list[str] = Field(default_factory=list)
+    details: list[KeywordMatchDetail] = Field(default_factory=list)
+
+    @field_validator("exact", "equivalent", "semantic", "missing")
+    @classmethod
+    def _clean_category_lists(cls, value: list[str]) -> list[str]:
+        return _dedupe_casefold(value)
+
+    @model_validator(mode="after")
+    def _validate_disjoint_categories(self) -> KeywordAnalysis:
+        seen: dict[str, KeywordCategory] = {}
+        categories: tuple[tuple[KeywordCategory, list[str]], ...] = (
+            ("exact", self.exact),
+            ("equivalent", self.equivalent),
+            ("semantic", self.semantic),
+            ("missing", self.missing),
+        )
+        for category, items in categories:
+            for item in items:
+                norm = _normalize_text(item)
+                if not norm:
+                    continue
+                if norm in seen:
+                    raise ValueError(
+                        f"La keyword '{item}' no puede estar en más de una "
+                        f"categoría ('{seen[norm]}' y '{category}')."
+                    )
+                seen[norm] = category
+        return self
+
+    def category_for(self, keyword: str) -> KeywordCategory | None:
+        """Devuelve la categoría asignada a una keyword, si existe."""
+        norm = _normalize_text(keyword)
+        if not norm:
+            return None
+        for category, items in (
+            ("exact", self.exact),
+            ("equivalent", self.equivalent),
+            ("semantic", self.semantic),
+            ("missing", self.missing),
+        ):
+            if any(_normalize_text(item) == norm for item in items):
+                return category
+        return None
+
+    def evidence_for(self, keyword: str) -> list[str]:
+        """Devuelve los evidence_ids asociados a una keyword clasificada."""
+        norm = _normalize_text(keyword)
+        if not norm:
+            return []
+        for detail in self.details:
+            if _normalize_text(detail.keyword) == norm:
+                return list(detail.evidence_ids)
+        return []
+
+
 class MatchReport(_StrictModel):
     """Reporte completo de ajuste entre el perfil y el análisis del puesto."""
 
@@ -238,6 +331,7 @@ class MatchReport(_StrictModel):
     selection_plan: SelectionPlan
     missing_must_haves: list[str] = Field(default_factory=list)
     context_only_terms: list[str] = Field(default_factory=list)
+    keyword_analysis: KeywordAnalysis = Field(default_factory=KeywordAnalysis)
 
 
 class _LLMRequirementResolution(_StrictModel):
@@ -834,6 +928,218 @@ def build_selection_plan(
     )
 
 
+def _extract_job_keywords(job: JobAnalysis) -> list[str]:
+    if job.ats_keywords:
+        return _dedupe_casefold(job.ats_keywords)
+    canonical = _dedupe_casefold(
+        [term for req in job.requirements for term in req.canonical_terms]
+    )
+    if canonical:
+        return canonical
+    return _dedupe_casefold(
+        [*job.tools_and_technologies, *job.technical_knowledge, *job.soft_skills]
+    )
+
+
+def _keyword_matches_requirement(
+    keyword: str,
+    pattern: re.Pattern[str] | None,
+    match: RequirementMatch,
+    req: JobRequirement | None,
+    *,
+    allow_req_text: bool = True,
+) -> bool:
+    if any(
+        _term_matches_candidate(keyword, pattern, term, allow_concept_separators=True)
+        for term in match.matched_terms
+    ):
+        return True
+    if req is not None:
+        if any(
+            _term_matches_candidate(
+                keyword, pattern, term, allow_concept_separators=True
+            )
+            for term in req.canonical_terms
+        ):
+            return True
+        if allow_req_text and not req.canonical_terms and _term_in_text(pattern, req.text):
+            return True
+    if allow_req_text and req is None and _term_in_text(pattern, match.requirement_text):
+        return True
+    return False
+
+
+def _classify_single_keyword(
+    keyword: str,
+    normalized: NormalizedProfile,
+    requirement_matches: list[RequirementMatch],
+    req_by_id: Mapping[str, JobRequirement],
+) -> KeywordMatchDetail:
+    pattern = _compile_term_pattern(keyword)
+    direct_evidence = _collect_direct_evidence_ids(keyword, pattern, normalized)
+    in_summary_base = _term_in_text(pattern, normalized.profile.summary_base)
+    exact_skills = [
+        skill
+        for skill in normalized.profile.skill_entries
+        if _term_matches_candidate(keyword, pattern, skill.name)
+    ]
+
+    if direct_evidence or in_summary_base or exact_skills:
+        ev_ids: list[str] = list(direct_evidence)
+        for skill in exact_skills:
+            if skill.id and skill.id in normalized.id_index:
+                ev_ids.append(skill.id)
+            for eid in skill.evidence_ids:
+                if eid in normalized.id_index:
+                    ev_ids.append(eid)
+        return KeywordMatchDetail(
+            keyword=keyword,
+            category="exact",
+            evidence_ids=_dedupe_strs(ev_ids),
+            matched_terms=[keyword],
+            rationale="Coincidencia directa en el perfil de origen.",
+        )
+
+    equiv_skills = [
+        skill
+        for skill in normalized.profile.skill_entries
+        if any(_term_matches_candidate(keyword, pattern, syn) for syn in skill.synonyms)
+        or _term_matches_candidate(
+            keyword, pattern, skill.concept, allow_concept_separators=True
+        )
+    ]
+    backed_equiv_skills = [
+        skill
+        for skill in equiv_skills
+        if any(eid in normalized.id_index for eid in skill.evidence_ids)
+    ]
+    if backed_equiv_skills:
+        ev_ids = []
+        matched_terms: list[str] = []
+        for skill in backed_equiv_skills:
+            if skill.id and skill.id in normalized.id_index:
+                ev_ids.append(skill.id)
+            for eid in skill.evidence_ids:
+                if eid in normalized.id_index:
+                    ev_ids.append(eid)
+            matched_terms.append(skill.name)
+        return KeywordMatchDetail(
+            keyword=keyword,
+            category="equivalent",
+            evidence_ids=_dedupe_strs(ev_ids),
+            matched_terms=_dedupe_casefold(matched_terms),
+            rationale="Equivalente mediante sinónimo o concepto respaldado por evidence_ids.",
+        )
+
+    for match in requirement_matches:
+        if match.status not in ("direct", "equivalent") or not match.allows_skill_claim:
+            continue
+        valid_ids = [sid for sid in match.matched_source_ids if sid in normalized.id_index]
+        if not valid_ids:
+            continue
+        req = req_by_id.get(match.requirement_id)
+        if _keyword_matches_requirement(keyword, pattern, match, req):
+            return KeywordMatchDetail(
+                keyword=keyword,
+                category="equivalent",
+                evidence_ids=_dedupe_strs(valid_ids),
+                matched_terms=_dedupe_casefold(match.matched_terms),
+                rationale=(
+                    f"Equivalencia funcional respaldada por {match.requirement_id}."
+                ),
+            )
+
+    for match in requirement_matches:
+        req = req_by_id.get(match.requirement_id)
+        valid_ids = [sid for sid in match.matched_source_ids if sid in normalized.id_index]
+        if match.status == "related_non_equivalent":
+            if _keyword_matches_requirement(keyword, pattern, match, req):
+                return KeywordMatchDetail(
+                    keyword=keyword,
+                    category="semantic",
+                    evidence_ids=_dedupe_strs(valid_ids),
+                    matched_terms=_dedupe_casefold(match.matched_terms),
+                    rationale="Relación contextual sin equivalencia directa; usar solo como contexto.",
+                )
+        elif match.status == "partial" and valid_ids:
+            is_single_or_matched_term = (
+                req is None
+                or len(req.canonical_terms) <= 1
+                or any(
+                    _term_matches_candidate(
+                        keyword, pattern, term, allow_concept_separators=True
+                    )
+                    for term in match.matched_terms
+                )
+            )
+            if is_single_or_matched_term and _keyword_matches_requirement(
+                keyword, pattern, match, req
+            ):
+                return KeywordMatchDetail(
+                    keyword=keyword,
+                    category="semantic",
+                    evidence_ids=_dedupe_strs(valid_ids),
+                    matched_terms=_dedupe_casefold(match.matched_terms),
+                    rationale="Cobertura parcial o contextual sin equivalencia directa.",
+                )
+
+    if equiv_skills:
+        skill_ids = [
+            skill.id
+            for skill in equiv_skills
+            if skill.id and skill.id in normalized.id_index
+        ]
+        return KeywordMatchDetail(
+            keyword=keyword,
+            category="semantic",
+            evidence_ids=_dedupe_strs(skill_ids),
+            matched_terms=_dedupe_casefold([skill.name for skill in equiv_skills]),
+            rationale="Sinónimo o concepto sin evidence_ids prácticos; solo contexto.",
+        )
+
+    return KeywordMatchDetail(
+        keyword=keyword,
+        category="missing",
+        evidence_ids=[],
+        matched_terms=[],
+        rationale="Sin evidencia en el perfil; bloqueada en el CV generado.",
+    )
+
+
+def classify_keywords(
+    job: JobAnalysis,
+    requirement_matches: list[RequirementMatch],
+    profile: Profile | NormalizedProfile,
+) -> KeywordAnalysis:
+    """Clasifica las keywords de `JobAnalysis` en 4 categorías estrictas."""
+    normalized = _ensure_normalized(profile)
+    keywords = _extract_job_keywords(job)
+    req_by_id = {req.id: req for req in job.requirements}
+
+    buckets: dict[KeywordCategory, list[str]] = {
+        "exact": [],
+        "equivalent": [],
+        "semantic": [],
+        "missing": [],
+    }
+    details: list[KeywordMatchDetail] = []
+
+    for keyword in keywords:
+        detail = _classify_single_keyword(
+            keyword, normalized, requirement_matches, req_by_id
+        )
+        buckets[detail.category].append(detail.keyword)
+        details.append(detail)
+
+    return KeywordAnalysis(
+        exact=buckets["exact"],
+        equivalent=buckets["equivalent"],
+        semantic=buckets["semantic"],
+        missing=buckets["missing"],
+        details=details,
+    )
+
+
 def _sha256_json(payload: object) -> str:
     canonical = json.dumps(
         payload,
@@ -884,6 +1190,23 @@ def match_profile_to_job(
         )
         cached_report = active_cache.get(MATCHER_STAGE, cache_key, MatchReport)
         if cached_report is not None:
+            if (
+                not cached_report.keyword_analysis.details
+                and _extract_job_keywords(job)
+                and not (
+                    cached_report.keyword_analysis.exact
+                    or cached_report.keyword_analysis.equivalent
+                    or cached_report.keyword_analysis.semantic
+                    or cached_report.keyword_analysis.missing
+                )
+            ):
+                cached_report = cached_report.model_copy(
+                    update={
+                        "keyword_analysis": classify_keywords(
+                            job, cached_report.requirement_matches, normalized
+                        )
+                    }
+                )
             elapsed_ms = int(round((time.perf_counter() - started) * 1000))
             return StageResult(
                 data=cached_report,
@@ -974,6 +1297,7 @@ def match_profile_to_job(
         context_only_terms,
     ) = compute_profile_fit_score(job, ordered_matches, normalized)
     selection_plan = build_selection_plan(job, ordered_matches, normalized)
+    keyword_analysis = classify_keywords(job, ordered_matches, normalized)
 
     report = MatchReport(
         profile_fit_score=score,
@@ -983,6 +1307,7 @@ def match_profile_to_job(
         selection_plan=selection_plan,
         missing_must_haves=missing_must_haves,
         context_only_terms=context_only_terms,
+        keyword_analysis=keyword_analysis,
     )
 
     if active_cache is not None and cache_key is not None:
