@@ -592,6 +592,8 @@ ipcMain.handle("cv:generate", async (_event, payload) => {
       : null;
   const useJudge =
     typeof payload?.useJudge === "boolean" ? payload.useJudge : true;
+  const autoRepair =
+    typeof payload?.autoRepair === "boolean" ? payload.autoRepair : true;
 
   const stamp = new Date()
     .toISOString()
@@ -630,6 +632,7 @@ ipcMain.handle("cv:generate", async (_event, payload) => {
   if (includeTechLinks === true) args.push("--tech-links");
   if (includeTechLinks === false) args.push("--no-tech-links");
   args.push(useJudge ? "--judge" : "--no-judge");
+  args.push(autoRepair ? "--auto-repair" : "--no-auto-repair");
 
   const outcome = await spawnPythonCli(
     args,

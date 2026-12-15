@@ -7,7 +7,10 @@ import re
 import unicodedata
 from collections import Counter
 from datetime import date
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from src.pipeline.auditor import AuditFixRequest
 
 from pydantic import Field, ValidationError
 
@@ -2347,6 +2350,31 @@ def _keyword_taxonomy_context(keyword_analysis: KeywordAnalysis) -> str:
     return "\n<taxonomia_keywords>\n" + "\n".join(lines) + "\n</taxonomia_keywords>\n\n"
 
 
+def _audit_fix_context(fix_request: AuditFixRequest | None) -> str:
+    """Formatea las instrucciones de autocorrección post-auditoría para el prompt."""
+    if fix_request is None:
+        return ""
+    lines: list[str] = [
+        "La auditoría previa detectó hallazgos críticos que debés corregir en esta regeneración:",
+        "- Corregí todos los puntos listados abajo manteniendo estricta fidelidad al perfil.",
+        "- NO inventes empresas, cargos, fechas, métricas, tecnologías ni skills ausentes en <perfil>.",
+        "- Preservá los `source_ids` válidos y el aislamiento por experiencia.",
+    ]
+    if fix_request.instructions:
+        for item in fix_request.instructions:
+            cleaned = item.strip()
+            if cleaned:
+                lines.append(f"- {cleaned}")
+    else:
+        for issue in fix_request.issues:
+            fix = issue.suggested_fix.strip()
+            detail = f" -> Corrección: {fix}" if fix else ""
+            lines.append(
+                f"- [{issue.category} @ {issue.location}] {issue.explanation}{detail}"
+            )
+    return f"\n<correccion_auditoria intento=\"{fix_request.attempt}\">\n" + "\n".join(lines) + "\n</correccion_auditoria>\n\n"
+
+
 def build_user_prompt(
     job_description: str,
     profile: Profile,
@@ -2355,6 +2383,7 @@ def build_user_prompt(
     schema: ResolvedSchema | None = None,
     keyword_analysis: KeywordAnalysis | None = None,
     match_report: MatchReport | None = None,
+    fix_request: AuditFixRequest | None = None,
 ) -> str:
     active_schema = schema or resolve_schema("it")
     effective_keywords = keyword_analysis or (
@@ -2375,6 +2404,7 @@ def build_user_prompt(
         if effective_keywords is not None
         else ""
     )
+    fix_block = _audit_fix_context(fix_request)
     disabled = [key for key in SECTION_KEYS if not active_schema.has_section(key)]
     schema_lines = [
         f"Esquema activo: {active_schema.name} ({active_schema.id})",
@@ -2423,7 +2453,7 @@ def build_user_prompt(
 {job_description.strip()}
 </descripcion_puesto>
 
-{company_block}{taxonomy_block}{language_instruction}
+{company_block}{taxonomy_block}{fix_block}{language_instruction}
 Seleccioná solo experiencia, proyectos, educación, certificaciones, idiomas y
 referencias que existan en el perfil y correspondan a las secciones habilitadas.
 Si una sección figura como desactivada en <esquema>, devolvela vacía ([] o "" en
@@ -2464,6 +2494,7 @@ def tailor_cv(
     client: LLMProvider | None = None,
     keyword_analysis: KeywordAnalysis | None = None,
     match_report: MatchReport | None = None,
+    fix_request: AuditFixRequest | None = None,
 ) -> TailoredCV:
     """Genera y valida el CV; reintenta una vez informando el error de validación."""
     if not job_description.strip():
@@ -2499,6 +2530,7 @@ def tailor_cv(
         company,
         active_schema,
         keyword_analysis=effective_keywords,
+        fix_request=fix_request,
     )
     last_error = ""
 

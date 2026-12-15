@@ -459,6 +459,10 @@ class CvAgentHandler(BaseHTTPRequestHandler):
                 )
             if isinstance(body.get("useJudge"), bool):
                 cmd.append("--judge" if body["useJudge"] else "--no-judge")
+            if isinstance(body.get("autoRepair"), bool):
+                cmd.append(
+                    "--auto-repair" if body["autoRepair"] else "--no-auto-repair"
+                )
 
             outcome = _run_cli_with_sse(self, cmd, result_file)
             if outcome is None:

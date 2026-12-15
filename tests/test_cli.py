@@ -1009,3 +1009,36 @@ def test_cli_analyze_only_error_and_missing_out_return_two(
         e["stage"] == "analyzing_job" and e.get("status") == "error"
         for e in events
     )
+
+
+def test_cli_no_audit_alias_matches_no_judge_and_populates_result_fields(
+    profile_path: Path,
+    job_path: Path,
+    tailored_cv: TailoredCV,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("src.main.tailor_cv", lambda *args, **kwargs: tailored_cv)
+    result_path = tmp_path / "result-no-audit.json"
+
+    code = main(
+        [
+            "--job",
+            str(job_path),
+            "--out",
+            str(tmp_path / "no-audit.pdf"),
+            "--profile",
+            str(profile_path),
+            "--no-audit",
+            "--result-json",
+            str(result_path),
+        ]
+    )
+
+    assert code == 0
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert payload["judge"] is None
+    assert payload["audit"] is None
+    assert payload["auto_repaired"] is False
+    assert payload["auto_repair_attempts"] == 0
+    assert payload["resolved_issues"] == []

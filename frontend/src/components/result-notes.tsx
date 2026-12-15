@@ -1,4 +1,10 @@
-import { Check, CircleAlert } from "lucide-react";
+import {
+  Check,
+  CircleAlert,
+  ShieldAlert,
+  ShieldCheck,
+  Wrench,
+} from "lucide-react";
 
 import { FeedbackNotes } from "@/components/feedback-notes";
 import { TraceabilityInspector } from "@/components/traceability-inspector";
@@ -14,6 +20,8 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import type {
+  AuditIssue,
+  AuditSeverity,
   CvResult,
   CvSchemaId,
   CvSchemaPreset,
@@ -36,6 +44,33 @@ export function ResultNotes({
   const failed = result.checks.filter((check) => !check.passed);
   const judge = result.judge;
   const judgeActive = Boolean(judge?.evaluated && judge.score !== null);
+  const audit =
+    result.audit && result.audit.evaluated !== false ? result.audit : null;
+  const auditScore = audit
+    ? (audit.document_ats_score ?? audit.score ?? null)
+    : null;
+  const resolvedIssues: AuditIssue[] = result.resolved_issues ?? [];
+  const autoRepaired = Boolean(result.auto_repaired);
+  const autoRepairAttempts = result.auto_repair_attempts ?? 0;
+
+  const auditSeverityMeta = (severity: AuditSeverity) => {
+    if (severity === "critical" || severity === "error") {
+      return {
+        label: "Crítica",
+        className: "border-destructive/25 bg-destructive-soft text-destructive",
+      };
+    }
+    if (severity === "warning") {
+      return {
+        label: "Observación",
+        className: "border-warning/30 bg-warning-soft text-warning",
+      };
+    }
+    return {
+      label: "Nota",
+      className: "border-border bg-muted text-muted-foreground",
+    };
+  };
   const jobAnalysis = result.job_analysis ?? null;
   const keyRequirements: JobRequirement[] = jobAnalysis
     ? [
@@ -157,6 +192,44 @@ export function ResultNotes({
               )}
             >
               {verdictMeta.label}
+            </Badge>
+          )}
+
+          {audit && (
+            <Badge
+              variant="outline"
+              className={cn(
+                "gap-1.5 rounded-md px-2.5 py-0.5 text-xs font-medium",
+                audit.passed
+                  ? "border-success/25 bg-success-soft text-success"
+                  : "border-destructive/25 bg-destructive-soft text-destructive",
+              )}
+            >
+              {audit.passed ? (
+                <ShieldCheck className="size-3" />
+              ) : (
+                <ShieldAlert className="size-3" />
+              )}
+              {auditScore !== null
+                ? `Auditoría ${auditScore}/100`
+                : audit.passed
+                  ? "Auditoría aprobada"
+                  : "Auditoría con hallazgos"}
+            </Badge>
+          )}
+
+          {autoRepaired && (
+            <Badge
+              variant="outline"
+              className="gap-1.5 rounded-md border-success/25 bg-success-soft px-2.5 py-0.5 text-xs font-medium text-success"
+            >
+              <Wrench className="size-3" />
+              Autocorregido
+              {resolvedIssues.length > 0
+                ? ` · ${resolvedIssues.length} ${
+                    resolvedIssues.length === 1 ? "hallazgo" : "hallazgos"
+                  }`
+                : ""}
             </Badge>
           )}
         </div>
@@ -346,6 +419,196 @@ export function ResultNotes({
                 </p>
               ))}
             </div>
+          )}
+
+          {(autoRepaired || autoRepairAttempts > 0) && (
+            <Card
+              size="sm"
+              className={cn(
+                "animate-enter",
+                autoRepaired
+                  ? "border-success/25 bg-success-soft/35"
+                  : "border-warning/30 bg-warning-soft/35",
+              )}
+            >
+              <CardHeader className="border-b border-border/70">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Wrench
+                      className={cn(
+                        "size-4",
+                        autoRepaired ? "text-success" : "text-warning",
+                      )}
+                    />
+                    <CardTitle className="text-sm">
+                      {autoRepaired
+                        ? "Autocorrección post-auditoría aplicada"
+                        : "Reintento de autocorrección ejecutado"}
+                    </CardTitle>
+                  </div>
+                  <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                    {autoRepairAttempts}{" "}
+                    {autoRepairAttempts === 1 ? "reintento" : "reintentos"}
+                  </span>
+                </div>
+                <CardDescription className="mt-0.5 text-xs">
+                  {autoRepaired
+                    ? `Se regeneró y re-auditó el CV resolviendo ${resolvedIssues.length} hallazgo(s) crítico(s).`
+                    : "Se ejecutó el reintento máximo permitido (1), pero persisten hallazgos críticos en la auditoría."}
+                </CardDescription>
+              </CardHeader>
+              {resolvedIssues.length > 0 && (
+                <CardContent className="space-y-2 text-xs">
+                  <p className="font-medium text-foreground">
+                    Hallazgos resueltos automáticamente
+                  </p>
+                  <ul className="space-y-1.5">
+                    {resolvedIssues.map((issue, idx) => {
+                      const issueText =
+                        issue.explanation ?? issue.message ?? "";
+                      const issueFix =
+                        issue.suggested_fix || issue.suggestion || "";
+                      return (
+                        <li
+                          key={
+                            issue.id ??
+                            `resolved-${idx}-${issue.location ?? ""}-${issueText}`
+                          }
+                          className="rounded-md border border-success/20 bg-card/80 px-2.5 py-1.5"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge
+                              variant="outline"
+                              className="rounded-md border-success/25 bg-success-soft px-1.5 py-0 text-[10px] font-medium text-success"
+                            >
+                              Resuelto
+                            </Badge>
+                            {issue.location && (
+                              <span className="font-mono text-[11px] text-muted-foreground">
+                                {issue.location}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 leading-relaxed text-foreground">
+                            {issueText}
+                          </p>
+                          {issueFix && (
+                            <p className="mt-0.5 text-[11px] text-muted-foreground">
+                              Corrección aplicada: {issueFix}
+                            </p>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </CardContent>
+              )}
+            </Card>
+          )}
+
+          {audit && (
+            <Card size="sm" className="animate-enter">
+              <CardHeader className="border-b border-border">
+                <div className="flex items-baseline justify-between gap-3">
+                  <div>
+                    <CardTitle className="text-sm">
+                      Auditoría de fidelidad y calidad ATS
+                    </CardTitle>
+                    <CardDescription className="mt-0.5 text-xs">
+                      {audit.passed
+                        ? "Sin hallazgos críticos de fidelidad ni de estructura ATS."
+                        : "Se detectaron hallazgos críticos que requieren revisión."}
+                    </CardDescription>
+                  </div>
+                  {auditScore !== null && (
+                    <div className="text-right">
+                      <span className="font-mono text-lg font-semibold text-foreground tabular-nums">
+                        {auditScore}
+                      </span>
+                      <span className="font-mono text-xs text-muted-foreground">
+                        /100
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-3 text-xs">
+                {audit.summary && (
+                  <p className="leading-relaxed text-foreground">
+                    {audit.summary}
+                  </p>
+                )}
+
+                {audit.issues.length > 0 && (
+                  <div>
+                    <p className="mb-1.5 font-medium text-foreground">
+                      Hallazgos detectados ({audit.issues.length})
+                    </p>
+                    <ul className="space-y-1.5">
+                      {audit.issues.map((issue, idx) => {
+                        const meta = auditSeverityMeta(issue.severity);
+                        const issueText =
+                          issue.explanation ?? issue.message ?? "";
+                        const issueFix =
+                          issue.suggested_fix || issue.suggestion || "";
+                        return (
+                          <li
+                            key={
+                              issue.id ??
+                              `audit-issue-${idx}-${issue.location ?? ""}-${issueText}`
+                            }
+                            className="flex flex-wrap items-start gap-2 rounded-md border border-border bg-muted/35 px-2.5 py-1.5"
+                          >
+                            <Badge
+                              variant="outline"
+                              className={cn(
+                                "mt-0.5 shrink-0 rounded-md px-1.5 py-0 text-[10px] font-medium",
+                                meta.className,
+                              )}
+                            >
+                              {meta.label}
+                            </Badge>
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              {issue.location && (
+                                <p className="font-mono text-[10px] text-muted-foreground">
+                                  {issue.location}
+                                </p>
+                              )}
+                              <p className="leading-relaxed text-foreground">
+                                {issueText}
+                              </p>
+                              {issueFix && (
+                                <p className="text-[11px] text-muted-foreground">
+                                  Sugerencia: {issueFix}
+                                </p>
+                              )}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                {audit.recommendations && audit.recommendations.length > 0 && (
+                  <div className="border-t border-border pt-2.5">
+                    <p className="mb-1.5 font-medium text-foreground">
+                      Recomendaciones de auditoría
+                    </p>
+                    <ul className="space-y-1">
+                      {audit.recommendations.map((rec) => (
+                        <li
+                          key={rec}
+                          className="border-l-2 border-primary/40 pl-3 leading-relaxed text-muted-foreground"
+                        >
+                          {rec}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
           )}
 
           {jobAnalysis && (

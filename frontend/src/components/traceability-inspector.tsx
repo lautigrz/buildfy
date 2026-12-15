@@ -679,11 +679,15 @@ export function TraceabilityInspector({ result }: TraceabilityInspectorProps) {
                       <ul className="mt-2.5 space-y-1.5 border-t border-border pt-2.5">
                         {issues.map((issue, issueIndex) => {
                           const meta = severityMeta(issue.severity);
+                          const issueText =
+                            issue.explanation ?? issue.message ?? "";
+                          const issueFix =
+                            issue.suggested_fix || issue.suggestion || "";
                           return (
                             <li
                               key={
                                 issue.id ??
-                                `${id}-issue-${issueIndex}-${issue.message}`
+                                `${id}-issue-${issueIndex}-${issueText}`
                               }
                               className="flex flex-wrap items-start gap-2 rounded-md bg-warning-soft/60 px-2.5 py-1.5 text-xs"
                             >
@@ -698,11 +702,11 @@ export function TraceabilityInspector({ result }: TraceabilityInspectorProps) {
                               </Badge>
                               <div className="min-w-0 flex-1 space-y-0.5">
                                 <p className="leading-relaxed text-foreground">
-                                  {issue.message}
+                                  {issueText}
                                 </p>
-                                {issue.suggestion && (
+                                {issueFix && (
                                   <p className="text-[11px] text-muted-foreground">
-                                    Sugerencia: {issue.suggestion}
+                                    Sugerencia: {issueFix}
                                   </p>
                                 )}
                               </div>
