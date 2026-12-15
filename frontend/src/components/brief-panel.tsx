@@ -90,6 +90,90 @@ interface BriefPanelProps {
   atsPassed?: boolean;
 }
 
+interface FriendlyError {
+  title: string;
+  summary: string;
+  actionHint?: string;
+  showTechnicalDetails: boolean;
+}
+
+function describePipelineError(error: string, runMode: RunMode): FriendlyError {
+  const normalized = error.toLowerCase();
+  const firstLine =
+    error
+      .split("\n")
+      .map((line) => line.trim())
+      .find(Boolean) ?? error.trim();
+  const hasMultipleLines = error.includes("\n");
+
+  const isRepetitionError =
+    /repetici|repetitiv|bucle|duplicad|excessive repetition|degenerate/.test(
+      normalized,
+    );
+  const isModelContentOrValidationError =
+    isRepetitionError ||
+    /reglas de contenido|validaci|validationerror|pydantic|esquema|schema|inventad|no figura en el perfil|no está en el perfil|summary_base|adjetivo|cursando|past tense|reintentos|respuesta del modelo|modelo devolvió|json inválido|invalid json|tailor/.test(
+      normalized,
+    );
+
+  if (isModelContentOrValidationError) {
+    return {
+      title:
+        runMode === "analyze"
+          ? "El modelo devolvió una respuesta inválida"
+          : "El modelo no cumplió las reglas del CV",
+      summary: isRepetitionError
+        ? "El modelo generó texto repetitivo o entró en bucle y la salida fue descartada para proteger la calidad del CV."
+        : "La respuesta del modelo no pasó las reglas de contenido o formato (datos fuera del perfil, repeticiones o campos inválidos).",
+      actionHint:
+        "Podés hacer clic en «Reintentar» o elegir otro modelo desde la barra superior.",
+      showTechnicalDetails: true,
+    };
+  }
+
+  if (/api[_ ]?key|unauthorized|401|403|authentication|clave api/.test(normalized)) {
+    return {
+      title: "Error de autenticación con el proveedor",
+      summary:
+        "La clave API configurada no es válida o no tiene permisos para este modelo.",
+      actionHint:
+        "Revisá la variable de entorno de tu proveedor o cambiá a otro disponible en la barra superior.",
+      showTechnicalDetails: true,
+    };
+  }
+
+  if (/429|rate limit|quota|insufficient_quota|límite de uso/.test(normalized)) {
+    return {
+      title: "Límite de uso alcanzado",
+      summary:
+        "El proveedor rechazó la solicitud por límite de peticiones o cuota disponible.",
+      actionHint:
+        "Esperá unos segundos y reintentá, o probá con otro proveedor/modelo en la barra superior.",
+      showTechnicalDetails: true,
+    };
+  }
+
+  if (/timeout|timed out|tiempo de espera|econnrefused|connection|conexión/.test(normalized)) {
+    return {
+      title: "Se agotó el tiempo de espera",
+      summary:
+        "No se pudo completar la conexión con el proveedor de modelos a tiempo.",
+      actionHint:
+        "Reintentá en unos segundos o probá con un modelo más rápido desde la barra superior.",
+      showTechnicalDetails: true,
+    };
+  }
+
+  return {
+    title:
+      runMode === "analyze"
+        ? "No se pudo analizar la compatibilidad"
+        : "No se pudo generar el CV",
+    summary: firstLine,
+    showTechnicalDetails: hasMultipleLines,
+  };
+}
+
 export function BriefPanel({
   jobText,
   onJobTextChange,
@@ -300,9 +384,9 @@ export function BriefPanel({
         )}
       </div>
 
-      {/* Main flexible workspace: job description fills available space with zero outer scroll */}
-      <div className="scroll-slim flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-3.5 pb-3 sm:px-5">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+      {/* Main flexible workspace: fixed-height textarea + natural scroll for advanced options */}
+      <div className="scroll-slim flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-3.5 pb-4 sm:px-5">
+        <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
           <label
             htmlFor="job-description"
             className="text-sm font-medium text-foreground"
@@ -415,13 +499,11 @@ export function BriefPanel({
           onChange={(event) => onJobTextChange(event.target.value)}
           placeholder="Pegá acá la descripción completa del puesto (requisitos, responsabilidades, tecnologías)…"
           spellCheck={false}
-          className={cn(
-            "scroll-slim resize-none overflow-y-auto rounded-lg border border-input bg-background px-3.5 py-3 text-sm leading-relaxed text-foreground shadow-none placeholder:text-muted-foreground/75 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/12 [field-sizing:fixed]",
-            advancedOpen ? "h-[96px] shrink-0" : "min-h-[160px] flex-1",
-          )}
+          style={{ fieldSizing: "fixed" }}
+          className="scroll-slim h-[210px] min-h-[180px] max-h-[260px] shrink-0 resize-none overflow-y-auto rounded-lg border border-input bg-background px-3.5 py-3 text-sm leading-relaxed text-foreground shadow-none [field-sizing:fixed] placeholder:text-muted-foreground/75 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/12"
         />
 
-        <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <div className="mt-1.5 flex shrink-0 items-center justify-between gap-2 text-[11px] text-muted-foreground">
           <span className="font-mono tabular-nums">
             {words} palabras · {characters} caracteres
           </span>
@@ -430,11 +512,11 @@ export function BriefPanel({
           </span>
         </div>
 
-        {/* Collapsible advanced options: closed by default so zero-scroll is preserved */}
+        {/* Collapsible advanced options: expands naturally below the fixed-height textarea */}
         <Collapsible
           open={advancedOpen}
           onOpenChange={setAdvancedOpen}
-          className="mt-2.5"
+          className="mt-2.5 shrink-0"
         >
           <CollapsibleTrigger asChild>
             <button
@@ -624,44 +706,55 @@ export function BriefPanel({
           )}
         </div>
 
-        {error && (
-          <Alert
-            variant="destructive"
-            className="animate-enter mt-2.5 rounded-lg border-destructive/25 bg-destructive-soft text-foreground"
-          >
-            <CircleAlert className="size-4 text-destructive" />
-            <AlertTitle className="text-xs font-semibold">
-              {runMode === "analyze"
-                ? "No se pudo analizar la compatibilidad"
-                : "No se pudo generar el CV"}
-            </AlertTitle>
-            <AlertDescription className="mt-1 text-xs leading-relaxed break-words text-muted-foreground">
-              <p>{error.split("\n")[0]}</p>
-              {error.includes("\n") && (
-                <details className="mt-1.5">
-                  <summary className="cursor-pointer text-[11px] font-medium text-foreground">
-                    Detalle técnico
-                  </summary>
-                  <pre className="mt-1 max-h-36 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-muted-foreground">
-                    {error}
-                  </pre>
-                </details>
-              )}
-            </AlertDescription>
-          </Alert>
-        )}
+        {(error || status !== "idle") && (
+          <div className="scroll-slim mt-3 flex max-h-[36vh] flex-col gap-3 overflow-y-auto pr-0.5">
+            {error &&
+              (() => {
+                const friendly = describePipelineError(error, runMode);
+                return (
+                  <Alert
+                    variant="destructive"
+                    className="animate-enter scroll-slim max-h-40 shrink-0 overflow-y-auto rounded-lg border-destructive/25 bg-destructive-soft text-foreground"
+                  >
+                    <CircleAlert className="size-4 text-destructive" />
+                    <AlertTitle className="text-xs font-semibold">
+                      {friendly.title}
+                    </AlertTitle>
+                    <AlertDescription className="mt-1 space-y-1.5 text-xs leading-relaxed break-words text-muted-foreground [&_p:not(:last-child)]:mb-0">
+                      <p>{friendly.summary}</p>
+                      {friendly.actionHint && (
+                        <p className="font-medium text-foreground">
+                          {friendly.actionHint}
+                        </p>
+                      )}
+                      {friendly.showTechnicalDetails && (
+                        <details className="pt-0.5">
+                          <summary className="cursor-pointer text-[11px] font-medium text-foreground">
+                            Detalle técnico
+                          </summary>
+                          <pre className="mt-1 max-h-36 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-muted-foreground">
+                            {error}
+                          </pre>
+                        </details>
+                      )}
+                    </AlertDescription>
+                  </Alert>
+                );
+              })()}
 
-        <GenerationStatus
-          status={status}
-          stage={stage}
-          runMode={runMode}
-          stageHistory={stageHistory}
-          stageMessage={stageMessage}
-          modelLabel={modelLabel}
-          hasCompany={Boolean(companyName.trim() || companyUrl.trim())}
-          useJudge={useJudge}
-          atsPassed={atsPassed}
-        />
+            <GenerationStatus
+              status={status}
+              stage={stage}
+              runMode={runMode}
+              stageHistory={stageHistory}
+              stageMessage={stageMessage}
+              modelLabel={modelLabel}
+              hasCompany={Boolean(companyName.trim() || companyUrl.trim())}
+              useJudge={useJudge}
+              atsPassed={atsPassed}
+            />
+          </div>
+        )}
       </div>
     </section>
   );
