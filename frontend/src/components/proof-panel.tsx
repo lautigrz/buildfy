@@ -5,6 +5,7 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
+  ScanSearch,
 } from "lucide-react";
 
 import { PdfViewer } from "@/components/pdf-viewer";
@@ -25,6 +26,9 @@ interface ProofPanelProps {
   downloadName: string;
   onDownloadNameChange: (value: string) => void;
   isGenerating: boolean;
+  isAnalyzing?: boolean;
+  hasPreAnalysis?: boolean;
+  onShowPreAnalysis?: () => void;
   result: CvResult | null;
   onDownload: () => void;
   onOpen: () => void;
@@ -37,6 +41,9 @@ export function ProofPanel({
   downloadName,
   onDownloadNameChange,
   isGenerating,
+  isAnalyzing = false,
+  hasPreAnalysis = false,
+  onShowPreAnalysis,
   result,
   onDownload,
   onOpen,
@@ -72,7 +79,11 @@ export function ProofPanel({
         <div className="flex min-w-0 items-center gap-2">
           <span className="max-w-[26ch] truncate text-xs font-medium text-foreground">
             {fileName ??
-              (isGenerating ? "Componiendo el PDF…" : "Vista previa A4")}
+              (isAnalyzing
+                ? "Analizando compatibilidad…"
+                : isGenerating
+                  ? "Componiendo el PDF…"
+                  : "Vista previa A4")}
           </span>
           <Badge
             variant="secondary"
@@ -95,6 +106,18 @@ export function ProofPanel({
         </div>
 
         <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:flex-nowrap">
+          {hasPreAnalysis && onShowPreAnalysis && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="btn-press h-8 shrink-0 gap-1.5 rounded-lg px-2.5 text-xs"
+              onClick={onShowPreAnalysis}
+            >
+              <ScanSearch className="size-3.5" />
+              Pre-análisis
+            </Button>
+          )}
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -179,7 +202,10 @@ export function ProofPanel({
           </div>
         ) : (
           <div className="scroll-slim flex h-full items-start justify-center overflow-auto p-4 sm:p-6">
-            <ProofPlaceholder isGenerating={isGenerating} />
+            <ProofPlaceholder
+              isGenerating={isGenerating}
+              isAnalyzing={isAnalyzing}
+            />
           </div>
         )}
       </div>

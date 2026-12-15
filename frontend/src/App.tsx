@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { BriefPanel } from "@/components/brief-panel";
+import { PreAnalysisPanel } from "@/components/pre-analysis-panel";
 import { ProofPanel } from "@/components/proof-panel";
 import { ResultNotes } from "@/components/result-notes";
 import { TopBar } from "@/components/top-bar";
@@ -17,11 +18,14 @@ import type {
   CvSchemaId,
   CvSchemaPreset,
   CvSectionKey,
+  PreAnalysisResult,
   ProfileSummary,
   ProgressEvent,
   SampleJob,
+  SchemaSuggestion,
 } from "@/types/cv-agent";
 import type {
+  RunMode,
   RunStage,
   RunStatus,
   StageHistory,
@@ -213,6 +217,7 @@ export default function App() {
   );
   const [useJudge, setUseJudge] = useState<boolean>(true);
   const [status, setStatus] = useState<RunStatus>("idle");
+  const [runMode, setRunMode] = useState<RunMode>("generate");
   const [stage, setStage] = useState<RunStage>("idle");
   const [stageHistory, setStageHistory] = useState<StageHistory>({});
   const [stageMessage, setStageMessage] = useState<string | null>(null);
@@ -224,6 +229,12 @@ export default function App() {
   const [profileId, setProfileId] = useState<string | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
+  const [preAnalysis, setPreAnalysis] = useState<PreAnalysisResult | null>(null);
+  const [preAnalysisSnapshot, setPreAnalysisSnapshot] = useState<{
+    jobText: string;
+    profileId: string | null;
+  } | null>(null);
+  const [rightView, setRightView] = useState<"pdf" | "analysis">("pdf");
   const [result, setResult] = useState<CvResult | null>(null);
   const [pdfBase64, setPdfBase64] = useState<string | null>(null);
   const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
@@ -357,6 +368,21 @@ export default function App() {
     [applySchemaPreset, schemas],
   );
 
+  const handleApplySchemaSuggestion = useCallback(
+    (suggestion: SchemaSuggestion) => {
+      const preset = schemas.find((item) => item.id === suggestion.schema_id);
+      setSchemaId(suggestion.schema_id);
+      setSelectedSections(
+        suggestion.sections.length > 0
+          ? [...suggestion.sections]
+          : [...(preset?.default_sections ?? ["summary", "experience", "skills"])],
+      );
+      setIncludeTechLinks(suggestion.include_tech_links);
+      toast.success(`Esquema y secciones aplicados: ${suggestion.schema_name}.`);
+    },
+    [schemas],
+  );
+
   const toggleSection = useCallback((key: CvSectionKey) => {
     setSelectedSections((current) => {
       if (current.includes(key)) {
@@ -435,8 +461,89 @@ export default function App() {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, []);
 
+  const analyze = useCallback(async () => {
+    if (status === "generating" || status === "analyzing") return;
+
+    const job = jobText.trim();
+    if (!job) {
+      document.getElementById("job-description")?.focus();
+      toast.error("Pegá la descripción del puesto.");
+      return;
+    }
+
+    const api = getCvAgentApi();
+    if (!api?.analyze) {
+      toast.error("El pre-análisis no está disponible en este entorno.");
+      return;
+    }
+
+    setRunMode("analyze");
+    setStatus("analyzing");
+    stageRef.current = "loading";
+    setStage("loading");
+    setStageMessage(null);
+    setStageHistory({
+      loading: { status: "active", startedAt: Date.now() },
+    });
+    setError(null);
+
+    try {
+      const response = await api.analyze({
+        jobText: job,
+        provider: selectedProvider ?? undefined,
+        model: selectedModel?.trim() || undefined,
+        profile: profileId ?? undefined,
+      });
+
+      if (response.canceled) {
+        setStatus("idle");
+        stageRef.current = "idle";
+        setStage("idle");
+        setStageMessage(null);
+        setStageHistory({});
+        toast.info("Análisis cancelado.");
+        return;
+      }
+
+      if (!response.ok || !response.analysis) {
+        const message =
+          response.error ?? "No se pudo analizar la compatibilidad.";
+        setStatus("error");
+        setStageHistory((prev) =>
+          finalizeStageHistory(prev, "error", stageRef.current),
+        );
+        setError(message);
+        toast.error("No se pudo analizar la compatibilidad.");
+        return;
+      }
+
+      setPreAnalysis(response.analysis);
+      setPreAnalysisSnapshot({ jobText: job, profileId });
+      setRightView("analysis");
+      setStatus("success");
+      stageRef.current = "done";
+      setStage("done");
+      setStageMessage(null);
+      setStageHistory((prev) =>
+        finalizeStageHistory(prev, "success", stageRef.current),
+      );
+      toast.success(
+        `Compatibilidad: ${response.analysis.match_report.profile_fit_score}/100 (${response.analysis.match_report.fit_verdict}).`,
+      );
+    } catch (reason) {
+      const message =
+        reason instanceof Error ? reason.message : "Error inesperado.";
+      setStatus("error");
+      setStageHistory((prev) =>
+        finalizeStageHistory(prev, "error", stageRef.current),
+      );
+      setError(message);
+      toast.error(message);
+    }
+  }, [jobText, profileId, selectedModel, selectedProvider, status]);
+
   const generate = useCallback(async () => {
-    if (status === "generating") return;
+    if (status === "generating" || status === "analyzing") return;
 
     const job = jobText.trim();
     if (!job) {
@@ -451,6 +558,8 @@ export default function App() {
       return;
     }
 
+    setRunMode("generate");
+    setRightView("pdf");
     setStatus("generating");
     stageRef.current = "loading";
     setStage("loading");
@@ -673,6 +782,18 @@ export default function App() {
     }
   }, []);
 
+  const isBusy = status === "generating" || status === "analyzing";
+  const isPreAnalysisStale = Boolean(
+    preAnalysis &&
+      preAnalysisSnapshot &&
+      (preAnalysisSnapshot.jobText !== jobText.trim() ||
+        preAnalysisSnapshot.profileId !== profileId),
+  );
+  const recommendedSchema =
+    preAnalysis?.job_analysis.recommended_schema ??
+    result?.job_analysis?.recommended_schema ??
+    null;
+
   return (
     <TooltipProvider delayDuration={180}>
       <div
@@ -702,12 +823,14 @@ export default function App() {
           <BriefPanel
             jobText={jobText}
             onJobTextChange={setJobText}
+            onAnalyze={() => void analyze()}
             onGenerate={() => void generate()}
             onCancel={() => void cancel()}
             samples={samples}
             onLoadSample={(sample) => void loadSample(sample)}
             onClear={clearJob}
             status={status}
+            runMode={runMode}
             stage={stage}
             stageHistory={stageHistory}
             stageMessage={stageMessage}
@@ -721,7 +844,7 @@ export default function App() {
             schemaId={schemaId}
             selectedSections={selectedSections}
             includeTechLinks={includeTechLinks}
-            recommendedSchema={result?.job_analysis?.recommended_schema ?? null}
+            recommendedSchema={recommendedSchema}
             onApplyRecommendedSchema={handleApplySuggestedSchema}
             onSchemaChange={(nextId) => applySchemaPreset(nextId)}
             onToggleSection={toggleSection}
@@ -739,17 +862,36 @@ export default function App() {
             error={error}
             atsPassed={result?.ats_passed}
           />
-          <ProofPanel
-            pdfBytes={pdfBytes}
-            fileName={fileName}
-            downloadName={downloadName}
-            onDownloadNameChange={setDownloadName}
-            isGenerating={status === "generating"}
-            result={result}
-            onDownload={() => void download()}
-            onOpen={() => void openPdf()}
-            onReveal={() => void revealPdf()}
-          />
+          {rightView === "analysis" && preAnalysis ? (
+            <PreAnalysisPanel
+              analysis={preAnalysis}
+              currentSchemaId={schemaId}
+              selectedSections={selectedSections}
+              schemas={schemas}
+              isBusy={isBusy}
+              isStale={isPreAnalysisStale}
+              hasPdf={Boolean(pdfBytes && fileName)}
+              onApplySuggestion={handleApplySchemaSuggestion}
+              onGenerateNow={() => void generate()}
+              onReAnalyze={() => void analyze()}
+              onShowPdf={() => setRightView("pdf")}
+            />
+          ) : (
+            <ProofPanel
+              pdfBytes={pdfBytes}
+              fileName={fileName}
+              downloadName={downloadName}
+              onDownloadNameChange={setDownloadName}
+              isGenerating={status === "generating"}
+              isAnalyzing={status === "analyzing"}
+              hasPreAnalysis={Boolean(preAnalysis)}
+              onShowPreAnalysis={() => setRightView("analysis")}
+              result={result}
+              onDownload={() => void download()}
+              onOpen={() => void openPdf()}
+              onReveal={() => void revealPdf()}
+            />
+          )}
         </main>
 
         {result && (

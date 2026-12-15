@@ -157,6 +157,109 @@ export interface JobAnalysis {
   ats_keywords: string[];
 }
 
+export type MatchStatus =
+  | "direct"
+  | "equivalent"
+  | "partial"
+  | "related_non_equivalent"
+  | "missing";
+
+export type FitVerdict = "alto" | "medio" | "bajo";
+
+export interface RequirementMatch {
+  requirement_id: string;
+  requirement_text: string;
+  priority: JobRequirementPriority;
+  status: MatchStatus;
+  matched_source_ids: string[];
+  matched_terms: string[];
+  rationale: string;
+  resolved_by: "deterministic" | "llm";
+  allows_skill_claim: boolean;
+}
+
+export interface SelectionPlan {
+  experience_ids: string[];
+  responsibility_ids: string[];
+  achievement_ids: string[];
+  project_ids: string[];
+  certification_ids: string[];
+  skill_ids: string[];
+}
+
+export interface ScoreBreakdown {
+  must_have_ratio: number;
+  nice_to_have_ratio: number;
+  keyword_coverage_ratio: number;
+  direct_count: number;
+  equivalent_count: number;
+  partial_count: number;
+  related_non_equivalent_count: number;
+  missing_count: number;
+}
+
+export type KeywordCategory = "exact" | "equivalent" | "semantic" | "missing";
+
+export interface KeywordMatchDetail {
+  keyword: string;
+  category: KeywordCategory;
+  evidence_ids: string[];
+  matched_terms: string[];
+  rationale: string;
+}
+
+export interface KeywordAnalysis {
+  exact: string[];
+  equivalent: string[];
+  semantic: string[];
+  missing: string[];
+  details: KeywordMatchDetail[];
+}
+
+export interface MatchReport {
+  profile_fit_score: number;
+  fit_verdict: FitVerdict;
+  requirement_matches: RequirementMatch[];
+  breakdown: ScoreBreakdown;
+  selection_plan: SelectionPlan;
+  missing_must_haves: string[];
+  context_only_terms: string[];
+  keyword_analysis: KeywordAnalysis;
+}
+
+export interface SchemaSuggestion {
+  schema_id: CvSchemaId;
+  schema_name: string;
+  sections: CvSectionKey[];
+  include_tech_links: boolean;
+  include_availability: boolean;
+  reason: string;
+}
+
+export interface PreAnalysisResult {
+  mode: "analyze_only";
+  candidate_name: string;
+  lang: CvLanguage;
+  job_analysis: JobAnalysis;
+  match_report: MatchReport;
+  schema_suggestion: SchemaSuggestion;
+}
+
+export interface AnalyzePayload {
+  jobText: string;
+  provider?: string;
+  model?: string;
+  profile?: string;
+}
+
+export interface AnalyzeResponse {
+  ok: boolean;
+  canceled?: boolean;
+  code?: number;
+  analysis?: PreAnalysisResult | null;
+  error?: string;
+}
+
 export interface CvResult {
   pdf_path: string;
   json_path: string | null;
@@ -165,6 +268,7 @@ export interface CvResult {
   schema?: CvResultSchema | null;
   company?: CompanyInfo | null;
   job_analysis?: JobAnalysis | null;
+  match_report?: MatchReport | null;
   keywords: string[];
   missing_keywords: string[];
   gaps: string[];
@@ -264,6 +368,7 @@ export interface CvAgentApi {
   listProfiles: () => Promise<ProfilesResponse>;
   listSchemas?: () => Promise<SchemasResponse>;
   importProfile: () => Promise<ImportProfileResponse>;
+  analyze: (payload: AnalyzePayload) => Promise<AnalyzeResponse>;
   generate: (payload: {
     jobText: string;
     provider?: string;

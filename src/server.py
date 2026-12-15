@@ -96,6 +96,59 @@ def _send_sse(handler: BaseHTTPRequestHandler, event: str, data: Any) -> None:
     handler.wfile.flush()
 
 
+def _begin_sse(handler: BaseHTTPRequestHandler) -> None:
+    handler.send_response(HTTPStatus.OK)
+    handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
+    handler.send_header("Cache-Control", "no-cache")
+    handler.send_header("Connection", "close")
+    handler.end_headers()
+
+
+def _run_cli_with_sse(
+    handler: BaseHTTPRequestHandler,
+    cmd: list[str],
+    result_file: Path,
+) -> tuple[int, dict[str, Any] | None, str] | None:
+    """Ejecuta un subproceso CLI emitiendo eventos SSE `progress`; devuelve None si se cerró el pipe."""
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(PROJECT_ROOT),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+
+    stderr_lines: list[str] = []
+    try:
+        assert proc.stderr is not None
+        for raw_line in proc.stderr:
+            line = raw_line.rstrip("\r\n")
+            if line.startswith(PROGRESS_PREFIX):
+                try:
+                    event = json.loads(line[len(PROGRESS_PREFIX):])
+                    _send_sse(handler, "progress", event)
+                except json.JSONDecodeError:
+                    pass
+            elif line.strip():
+                stderr_lines.append(line)
+
+        code = proc.wait()
+    except BrokenPipeError:
+        proc.kill()
+        return None
+
+    result_payload: dict[str, Any] | None = None
+    if result_file.is_file():
+        try:
+            result_payload = json.loads(result_file.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            result_payload = None
+
+    return code, result_payload, "\n".join(stderr_lines).strip()
+
+
 class CvAgentHandler(BaseHTTPRequestHandler):
     """Manejador HTTP para la API y archivos estáticos del frontend."""
 
@@ -170,6 +223,10 @@ class CvAgentHandler(BaseHTTPRequestHandler):
 
         if path == "/api/profiles/import":
             self._handle_import_profile()
+            return
+
+        if path == "/api/analyze":
+            self._handle_analyze()
             return
 
         if path == "/api/generate":
@@ -260,6 +317,78 @@ class CvAgentHandler(BaseHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError, ProfileStoreError) as exc:
             _send_json(self, HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
 
+    def _handle_analyze(self) -> None:
+        try:
+            body = _read_json_body(self)
+        except (ValueError, json.JSONDecodeError) as exc:
+            _send_json(self, HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        job_text = str(body.get("jobText") or "").strip()
+        if not job_text:
+            _send_json(
+                self,
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": "Pegá una descripción de puesto antes de analizar."},
+            )
+            return
+
+        _begin_sse(self)
+        load_dotenv_if_present(PROJECT_ROOT / ".env")
+
+        with tempfile.TemporaryDirectory(prefix="cv-web-analyze-") as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            job_file = tmp_path / "job.txt"
+            result_file = tmp_path / "analyze-result.json"
+            job_file.write_text(job_text, encoding="utf-8")
+
+            cmd = [
+                sys.executable,
+                "-m",
+                "src.main",
+                "--analyze-only",
+                "--job",
+                str(job_file),
+                "--result-json",
+                str(result_file),
+                "--progress",
+            ]
+            if body.get("provider"):
+                cmd.extend(["--provider", str(body["provider"])])
+            if body.get("model"):
+                cmd.extend(["--model", str(body["model"])])
+            if body.get("profile"):
+                cmd.extend(["--profile", str(body["profile"])])
+
+            outcome = _run_cli_with_sse(self, cmd, result_file)
+            if outcome is None:
+                return
+            code, result_payload, stderr_text = outcome
+
+            if code == 0 and result_payload is not None:
+                _send_sse(
+                    self,
+                    "result",
+                    {
+                        "ok": True,
+                        "code": code,
+                        "analysis": result_payload,
+                    },
+                )
+                return
+
+            error_msg = stderr_text or f"Error al analizar la compatibilidad (código {code})."
+            _send_sse(
+                self,
+                "result",
+                {
+                    "ok": False,
+                    "code": code,
+                    "analysis": result_payload,
+                    "error": error_msg,
+                },
+            )
+
     def _handle_generate(self) -> None:
         global _PENDING_PDF_PATH, _SAVED_PDF_PATH
         try:
@@ -276,12 +405,7 @@ class CvAgentHandler(BaseHTTPRequestHandler):
         _cleanup_pending_pdf()
         _SAVED_PDF_PATH = None
 
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "close")
-        self.end_headers()
-
+        _begin_sse(self)
         load_dotenv_if_present(PROJECT_ROOT / ".env")
 
         with tempfile.TemporaryDirectory(prefix="cv-web-") as tmp_dir:
@@ -336,41 +460,10 @@ class CvAgentHandler(BaseHTTPRequestHandler):
             if isinstance(body.get("useJudge"), bool):
                 cmd.append("--judge" if body["useJudge"] else "--no-judge")
 
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(PROJECT_ROOT),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-            )
-
-            stderr_lines: list[str] = []
-            try:
-                assert proc.stderr is not None
-                for raw_line in proc.stderr:
-                    line = raw_line.rstrip("\r\n")
-                    if line.startswith(PROGRESS_PREFIX):
-                        try:
-                            event = json.loads(line[len(PROGRESS_PREFIX):])
-                            _send_sse(self, "progress", event)
-                        except json.JSONDecodeError:
-                            pass
-                    elif line.strip():
-                        stderr_lines.append(line)
-
-                code = proc.wait()
-            except BrokenPipeError:
-                proc.kill()
+            outcome = _run_cli_with_sse(self, cmd, result_file)
+            if outcome is None:
                 return
-
-            result_payload: dict[str, Any] | None = None
-            if result_file.is_file():
-                try:
-                    result_payload = json.loads(result_file.read_text(encoding="utf-8"))
-                except json.JSONDecodeError:
-                    result_payload = None
+            code, result_payload, stderr_text = outcome
 
             if code in (0, 1) and staged_pdf.is_file():
                 _PENDING_PDF_PATH = staged_pdf
@@ -389,7 +482,7 @@ class CvAgentHandler(BaseHTTPRequestHandler):
                 return
 
             staged_pdf.unlink(missing_ok=True)
-            error_msg = "\n".join(stderr_lines).strip() or f"Error al generar el CV (código {code})."
+            error_msg = stderr_text or f"Error al generar el CV (código {code})."
             _send_sse(
                 self,
                 "result",

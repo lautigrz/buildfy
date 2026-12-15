@@ -371,17 +371,14 @@ ipcMain.handle("cv:load-sample", async (_event, sampleId) => {
   return "";
 });
 
-ipcMain.handle("cv:generate", async (event, payload) => {
-  if (currentChild) {
-    return { ok: false, error: "Ya hay una generación en curso." };
-  }
-
+async function validateJobAndProfile(payload) {
   const jobText =
     typeof payload?.jobText === "string" ? payload.jobText.trim() : "";
   if (jobText.length < 80) {
     return {
       ok: false,
-      error: "Pegá una descripción de puesto más completa (mínimo 80 caracteres).",
+      error:
+        "Pegá una descripción de puesto más completa (mínimo 80 caracteres).",
     };
   }
   if (jobText.length > 100_000) {
@@ -391,25 +388,7 @@ ipcMain.handle("cv:generate", async (event, payload) => {
     };
   }
 
-  const provider = optionalString(payload?.provider, 32);
-  const model = optionalString(payload?.model, 120);
   const profile = optionalString(payload?.profile, 400);
-  const company = optionalString(payload?.company, 160);
-  const companyUrl = optionalString(payload?.companyUrl, 500);
-  const lang = optionalString(payload?.lang, 2);
-  const schema = optionalString(payload?.schema, 32);
-  const sections = Array.isArray(payload?.sections)
-    ? payload.sections
-        .filter((item) => typeof item === "string")
-        .map((item) => item.trim().toLowerCase())
-        .filter((item) => /^[a-z_]+$/.test(item))
-    : [];
-  const includeTechLinks =
-    typeof payload?.includeTechLinks === "boolean"
-      ? payload.includeTechLinks
-      : null;
-  const useJudge =
-    typeof payload?.useJudge === "boolean" ? payload.useJudge : true;
   if (profile) {
     const listing = await readProfiles();
     if (!listing.ok) {
@@ -423,51 +402,17 @@ ipcMain.handle("cv:generate", async (event, payload) => {
     }
   }
 
-  const stamp = new Date()
-    .toISOString()
-    .replace(/[-:]/g, "")
-    .replace(/\..+/, "");
+  return { ok: true, jobText, profile };
+}
 
-  cleanupPendingPreview();
-  savedPdfPath = null;
-
-  const pdfPath = path.join(os.tmpdir(), `cv-atelier-preview-${stamp}.pdf`);
-  const sidecarJsonPath = pdfPath.replace(/\.pdf$/i, ".json");
-  const jobPath = path.join(os.tmpdir(), `cv-atelier-job-${stamp}.txt`);
-  const resultPath = path.join(os.tmpdir(), `cv-atelier-result-${stamp}.json`);
-  fs.writeFileSync(jobPath, jobText, "utf8");
-
-  const args = [
-    "-m",
-    "src.main",
-    "--job",
-    jobPath,
-    "--out",
-    pdfPath,
-    "--keep-json",
-    "--progress",
-    "--result-json",
-    resultPath,
-  ];
-  if (profile) args.push("--profile", profile);
-  if (provider) args.push("--provider", provider);
-  if (model) args.push("--model", model);
-  if (company) args.push("--company", company);
-  if (companyUrl) args.push("--company-url", companyUrl);
-  if (lang === "es" || lang === "en") args.push("--lang", lang);
-  if (schema === "it" || schema === "general") args.push("--schema", schema);
-  if (sections.length > 0) args.push("--sections", sections.join(","));
-  if (includeTechLinks === true) args.push("--tech-links");
-  if (includeTechLinks === false) args.push("--no-tech-links");
-  args.push(useJudge ? "--judge" : "--no-judge");
-
+function spawnPythonCli(args, tempFiles, onDone) {
   cancelRequested = false;
 
   return new Promise((resolve) => {
     let settled = false;
 
     const cleanup = () => {
-      for (const file of [jobPath, resultPath]) {
+      for (const file of tempFiles) {
         try {
           fs.rmSync(file, { force: true });
         } catch {
@@ -535,16 +480,161 @@ ipcMain.handle("cv:generate", async (event, payload) => {
       const stderr = stderrLines.join("\n").trim();
 
       if (cancelRequested) {
-        try {
-          fs.rmSync(pdfPath, { force: true });
-          fs.rmSync(sidecarJsonPath, { force: true });
-        } catch {
-          /* noop */
-        }
-        finish({ ok: false, canceled: true });
+        finish({ ok: false, canceled: true, code, stdout, stderr });
         return;
       }
 
+      onDone({ code, stdout, stderr, finish });
+    });
+  });
+}
+
+ipcMain.handle("cv:analyze", async (_event, payload) => {
+  if (currentChild) {
+    return { ok: false, error: "Ya hay una operación en curso." };
+  }
+
+  const validated = await validateJobAndProfile(payload);
+  if (!validated.ok) {
+    return { ok: false, error: validated.error };
+  }
+
+  const provider = optionalString(payload?.provider, 32);
+  const model = optionalString(payload?.model, 120);
+  const { jobText, profile } = validated;
+
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\..+/, "");
+
+  const jobPath = path.join(os.tmpdir(), `cv-atelier-analyze-job-${stamp}.txt`);
+  const resultPath = path.join(
+    os.tmpdir(),
+    `cv-atelier-analyze-result-${stamp}.json`,
+  );
+  fs.writeFileSync(jobPath, jobText, "utf8");
+
+  const args = [
+    "-m",
+    "src.main",
+    "--analyze-only",
+    "--job",
+    jobPath,
+    "--progress",
+    "--result-json",
+    resultPath,
+  ];
+  if (profile) args.push("--profile", profile);
+  if (provider) args.push("--provider", provider);
+  if (model) args.push("--model", model);
+
+  return spawnPythonCli(
+    args,
+    [jobPath, resultPath],
+    ({ code, stdout, stderr, finish }) => {
+      let analysis = null;
+      try {
+        analysis = JSON.parse(fs.readFileSync(resultPath, "utf8"));
+      } catch {
+        analysis = null;
+      }
+
+      if (code !== 0 || !analysis) {
+        finish({
+          ok: false,
+          code,
+          error:
+            stderr ||
+            stdout.trim() ||
+            "No se pudo completar el análisis de compatibilidad.",
+        });
+        return;
+      }
+
+      finish({
+        ok: true,
+        code,
+        analysis,
+        stdout,
+        stderr,
+      });
+    },
+  );
+});
+
+ipcMain.handle("cv:generate", async (_event, payload) => {
+  if (currentChild) {
+    return { ok: false, error: "Ya hay una generación en curso." };
+  }
+
+  const validated = await validateJobAndProfile(payload);
+  if (!validated.ok) {
+    return { ok: false, error: validated.error };
+  }
+
+  const provider = optionalString(payload?.provider, 32);
+  const model = optionalString(payload?.model, 120);
+  const { jobText, profile } = validated;
+  const company = optionalString(payload?.company, 160);
+  const companyUrl = optionalString(payload?.companyUrl, 500);
+  const lang = optionalString(payload?.lang, 2);
+  const schema = optionalString(payload?.schema, 32);
+  const sections = Array.isArray(payload?.sections)
+    ? payload.sections
+        .filter((item) => typeof item === "string")
+        .map((item) => item.trim().toLowerCase())
+        .filter((item) => /^[a-z_]+$/.test(item))
+    : [];
+  const includeTechLinks =
+    typeof payload?.includeTechLinks === "boolean"
+      ? payload.includeTechLinks
+      : null;
+  const useJudge =
+    typeof payload?.useJudge === "boolean" ? payload.useJudge : true;
+
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\..+/, "");
+
+  cleanupPendingPreview();
+  savedPdfPath = null;
+
+  const pdfPath = path.join(os.tmpdir(), `cv-atelier-preview-${stamp}.pdf`);
+  const sidecarJsonPath = pdfPath.replace(/\.pdf$/i, ".json");
+  const jobPath = path.join(os.tmpdir(), `cv-atelier-job-${stamp}.txt`);
+  const resultPath = path.join(os.tmpdir(), `cv-atelier-result-${stamp}.json`);
+  fs.writeFileSync(jobPath, jobText, "utf8");
+
+  const args = [
+    "-m",
+    "src.main",
+    "--job",
+    jobPath,
+    "--out",
+    pdfPath,
+    "--keep-json",
+    "--progress",
+    "--result-json",
+    resultPath,
+  ];
+  if (profile) args.push("--profile", profile);
+  if (provider) args.push("--provider", provider);
+  if (model) args.push("--model", model);
+  if (company) args.push("--company", company);
+  if (companyUrl) args.push("--company-url", companyUrl);
+  if (lang === "es" || lang === "en") args.push("--lang", lang);
+  if (schema === "it" || schema === "general") args.push("--schema", schema);
+  if (sections.length > 0) args.push("--sections", sections.join(","));
+  if (includeTechLinks === true) args.push("--tech-links");
+  if (includeTechLinks === false) args.push("--no-tech-links");
+  args.push(useJudge ? "--judge" : "--no-judge");
+
+  const outcome = await spawnPythonCli(
+    args,
+    [jobPath, resultPath],
+    ({ code, stdout, stderr, finish }) => {
       if (code === 2 || !fs.existsSync(pdfPath)) {
         try {
           fs.rmSync(pdfPath, { force: true });
@@ -599,8 +689,19 @@ ipcMain.handle("cv:generate", async (event, payload) => {
         stdout,
         stderr,
       });
-    });
-  });
+    },
+  );
+
+  if (outcome?.canceled) {
+    try {
+      fs.rmSync(pdfPath, { force: true });
+      fs.rmSync(sidecarJsonPath, { force: true });
+    } catch {
+      /* noop */
+    }
+    return { ok: false, canceled: true };
+  }
+  return outcome;
 });
 
 ipcMain.handle("cv:cancel", async () => {

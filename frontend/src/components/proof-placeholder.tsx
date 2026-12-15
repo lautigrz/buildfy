@@ -7,14 +7,16 @@ const lineWidths = ["84%", "94%", "76%", "88%", "64%", "90%", "72%"];
 
 interface ProofPlaceholderProps {
   isGenerating?: boolean;
+  isAnalyzing?: boolean;
   loading?: boolean;
 }
 
 export function ProofPlaceholder({
   isGenerating = false,
+  isAnalyzing = false,
   loading = false,
 }: ProofPlaceholderProps) {
-  const active = isGenerating || loading;
+  const active = isGenerating || isAnalyzing || loading;
 
   return (
     <div className="w-full max-w-[440px]">
@@ -30,7 +32,11 @@ export function ProofPlaceholder({
               <FileText className="size-3.5" />
             )}
             <span>
-              {active ? "Generando documento…" : "Vista previa del CV"}
+              {isAnalyzing
+                ? "Analizando compatibilidad…"
+                : active
+                  ? "Generando documento…"
+                  : "Vista previa del CV"}
             </span>
           </div>
           <span className="font-mono text-[11px] text-muted-foreground">

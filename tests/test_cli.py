@@ -8,6 +8,7 @@ import pytest
 from src.ats import AtsReport, Check
 from src.main import build_payload, main
 from src.pipeline.base import StageError, StageResult
+from src.pipeline.cache import StageCache
 from src.pipeline.job_analyzer import JobAnalysis
 from src.pipeline.models import StageMetrics
 from src.schema import CompanyBrief, Profile, TailoredCV
@@ -562,3 +563,299 @@ def test_cli_job_analysis_failure_is_non_fatal_and_preserves_exit_codes(
         ]
     )
     assert code_error == 2
+
+
+def _make_fake_stage_client():
+    class FakeStageClient:
+        name = "openai"
+
+        def __init__(self) -> None:
+            self.calls: list[dict] = []
+
+        def generate(
+            self,
+            *,
+            system_prompt: str,
+            user_prompt: str,
+            model: str,
+            schema,
+            tool_name: str,
+            tool_description: str,
+            validation_error: str | None = None,
+        ):
+            self.calls.append({"tool_name": tool_name, "model": model})
+            if tool_name == "submit_job_analysis":
+                return schema.model_validate(
+                    {
+                        "role_title": "Senior Python Backend Engineer",
+                        "work_area": "Backend Engineering",
+                        "seniority": "Senior",
+                        "detected_lang": "en",
+                        "recommended_schema": "it",
+                        "responsibilities": ["Build FastAPI microservices"],
+                        "requirements": [
+                            {
+                                "id": "req-1",
+                                "text": "Experience with Python and FastAPI",
+                                "category": "technical",
+                                "priority": "must_have",
+                                "canonical_terms": ["Python", "FastAPI"],
+                            },
+                            {
+                                "id": "req-2",
+                                "text": "Kubernetes orchestration experience",
+                                "category": "technical",
+                                "priority": "nice_to_have",
+                                "canonical_terms": ["Kubernetes"],
+                            },
+                        ],
+                        "technical_knowledge": ["REST APIs"],
+                        "soft_skills": [],
+                        "tools_and_technologies": ["Python", "FastAPI", "Kubernetes"],
+                        "experience_required": "5+ years",
+                        "education_required": None,
+                        "ats_keywords": ["Python", "FastAPI", "Kubernetes"],
+                    }
+                )
+            if tool_name == "submit_profile_match":
+                return schema.model_validate(
+                    {
+                        "resolutions": [
+                            {
+                                "requirement_id": "req-2",
+                                "status": "related_non_equivalent",
+                                "matched_source_ids": [],
+                                "matched_terms": ["Docker"],
+                                "rationale": "Tiene experiencia con Docker pero no con Kubernetes.",
+                            }
+                        ]
+                    }
+                )
+            raise AssertionError(f"Unexpected tool_name: {tool_name}")
+
+    return FakeStageClient()
+
+
+def test_cli_analyze_only_outputs_report_and_progress(
+    profile_path: Path,
+    job_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake_client = _make_fake_stage_client()
+    cache_dir = tmp_path / ".cache"
+
+    monkeypatch.setattr("src.main.StageCache", lambda: StageCache(root=cache_dir))
+    monkeypatch.setattr(
+        "src.pipeline.job_analyzer.resolve_provider",
+        lambda provider, model: ("openai", model or "gpt-4o-mini"),
+    )
+    monkeypatch.setattr(
+        "src.pipeline.job_analyzer.create_provider",
+        lambda provider: fake_client,
+    )
+    monkeypatch.setattr(
+        "src.pipeline.matcher.resolve_provider",
+        lambda provider, model: ("openai", model or "gpt-4o-mini"),
+    )
+    monkeypatch.setattr(
+        "src.pipeline.matcher.create_provider",
+        lambda provider: fake_client,
+    )
+
+    result_path = tmp_path / "analyze-result.json"
+    code = main(
+        [
+            "--analyze-only",
+            "--job",
+            str(job_path),
+            "--profile",
+            str(profile_path),
+            "--provider",
+            "openai",
+            "--model",
+            "gpt-4o-mini",
+            "--progress",
+            "--result-json",
+            str(result_path),
+        ]
+    )
+
+    assert code == 0
+    assert [c["tool_name"] for c in fake_client.calls] == [
+        "submit_job_analysis",
+        "submit_profile_match",
+    ]
+
+    captured = capsys.readouterr()
+    assert "Pre-análisis para:" in captured.out
+    assert "Compatibilidad:" in captured.out
+    assert "Esquema sugerido:" in captured.out
+
+    events = _parse_progress_events(captured.err)
+    stages = [e["stage"] for e in events]
+    assert "loading" in stages
+    assert "analyzing_job" in stages
+    assert "matching" in stages
+    assert stages[-1] == "done"
+    assert any(
+        e["stage"] == "matching" and e.get("status") == "completed"
+        for e in events
+    )
+
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert payload["mode"] == "analyze_only"
+    assert payload["job_analysis"]["role_title"] == "Senior Python Backend Engineer"
+    match = payload["match_report"]
+    assert 0 <= match["profile_fit_score"] <= 100
+    assert match["fit_verdict"] in ("alto", "medio", "bajo")
+    assert len(match["requirement_matches"]) == 2
+    assert set(match["keyword_analysis"].keys()) >= {
+        "exact",
+        "equivalent",
+        "semantic",
+        "missing",
+    }
+    assert payload["schema_suggestion"]["schema_id"] == "it"
+    assert "summary" in payload["schema_suggestion"]["sections"]
+
+
+def test_cli_analyze_only_then_generate_reuses_stage_cache(
+    profile_path: Path,
+    job_path: Path,
+    tailored_cv: TailoredCV,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake_client = _make_fake_stage_client()
+    cache_dir = tmp_path / ".cache"
+
+    monkeypatch.setattr("src.main.StageCache", lambda: StageCache(root=cache_dir))
+    monkeypatch.setattr(
+        "src.pipeline.job_analyzer.resolve_provider",
+        lambda provider, model: ("openai", model or "gpt-4o-mini"),
+    )
+    monkeypatch.setattr(
+        "src.pipeline.job_analyzer.create_provider",
+        lambda provider: fake_client,
+    )
+    monkeypatch.setattr(
+        "src.pipeline.matcher.resolve_provider",
+        lambda provider, model: ("openai", model or "gpt-4o-mini"),
+    )
+    monkeypatch.setattr(
+        "src.pipeline.matcher.create_provider",
+        lambda provider: fake_client,
+    )
+
+    captured_tailor_kwargs: dict = {}
+
+    def fake_tailor(job, profile, **kwargs):
+        captured_tailor_kwargs.update(kwargs)
+        return tailored_cv
+
+    monkeypatch.setattr("src.main.tailor_cv", fake_tailor)
+
+    analyze_code = main(
+        [
+            "--analyze-only",
+            "--job",
+            str(job_path),
+            "--profile",
+            str(profile_path),
+            "--provider",
+            "openai",
+            "--model",
+            "gpt-4o-mini",
+            "--progress",
+        ]
+    )
+    assert analyze_code == 0
+    assert len(fake_client.calls) == 2
+    capsys.readouterr()
+
+    out_pdf = tmp_path / "cv.pdf"
+    gen_result_path = tmp_path / "gen-result.json"
+    gen_code = main(
+        [
+            "--job",
+            str(job_path),
+            "--out",
+            str(out_pdf),
+            "--profile",
+            str(profile_path),
+            "--provider",
+            "openai",
+            "--model",
+            "gpt-4o-mini",
+            "--progress",
+            "--no-judge",
+            "--result-json",
+            str(gen_result_path),
+        ]
+    )
+
+    assert gen_code == 0
+    assert out_pdf.is_file()
+    # Etapas 1 y 2 deben leerse de caché sin llamadas adicionales al LLM.
+    assert len(fake_client.calls) == 2
+
+    events = _parse_progress_events(capsys.readouterr().err)
+    analyzing_done = [
+        e for e in events if e["stage"] == "analyzing_job" and e.get("status") != "active"
+    ]
+    matching_done = [
+        e for e in events if e["stage"] == "matching" and e.get("status") != "active"
+    ]
+    assert analyzing_done[-1]["status"] == "cached"
+    assert analyzing_done[-1]["cached"] is True
+    assert matching_done[-1]["status"] == "cached"
+    assert matching_done[-1]["cached"] is True
+
+    assert "match_report" in captured_tailor_kwargs
+    gen_payload = json.loads(gen_result_path.read_text(encoding="utf-8"))
+    assert gen_payload["match_report"]["profile_fit_score"] >= 0
+
+
+def test_cli_analyze_only_error_and_missing_out_return_two(
+    profile_path: Path,
+    job_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    missing_out_code = main(
+        [
+            "--job",
+            str(job_path),
+            "--profile",
+            str(profile_path),
+        ]
+    )
+    assert missing_out_code == 2
+    assert "--out" in capsys.readouterr().err
+
+    monkeypatch.setattr(
+        "src.main.analyze_job",
+        lambda *args, **kwargs: (_ for _ in ()).throw(StageError("Error en análisis")),
+    )
+    analyze_err_code = main(
+        [
+            "--analyze-only",
+            "--job",
+            str(job_path),
+            "--profile",
+            str(profile_path),
+            "--progress",
+        ]
+    )
+    assert analyze_err_code == 2
+    captured = capsys.readouterr()
+    assert "Error en análisis" in captured.err
+    events = _parse_progress_events(captured.err)
+    assert any(
+        e["stage"] == "analyzing_job" and e.get("status") == "error"
+        for e in events
+    )
