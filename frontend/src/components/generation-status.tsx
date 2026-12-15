@@ -29,7 +29,7 @@ const STAGE_CATALOG: readonly {
   core?: boolean;
 }[] = [
   { id: "loading", label: "Perfil", core: true },
-  { id: "analyzing", label: "Análisis" },
+  { id: "analyzing_job", label: "Análisis", core: true },
   { id: "matching", label: "Encaje" },
   { id: "company", label: "Empresa" },
   { id: "llm", label: "Modelo", core: true },

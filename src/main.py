@@ -24,8 +24,11 @@ from src.cv_schemas import (
 from src.env import load_dotenv_if_present
 from src.feedback import build_feedback
 from src.judge import AtsJudgment, judge_cv
+from src.pipeline.base import StageError
+from src.pipeline.cache import StageCache
+from src.pipeline.job_analyzer import JobAnalysis, analyze_job
 from src.profiles import ProfileStoreError, resolve_profile
-from src.providers import PROVIDER_NAMES
+from src.providers import PROVIDER_NAMES, ProviderError
 from src.render import RenderError, render_cv_single_page
 from src.schema import CompanyBrief, Profile, TailoredCV
 from src.tailor import TailorError, filter_keywords_to_cv, tailor_cv
@@ -212,14 +215,81 @@ def _save_json(data: dict[str, Any], out_path: Path) -> Path:
     return json_path
 
 
-def _emit_progress(enabled: bool, stage: str, message: str) -> None:
+def _emit_progress(
+    enabled: bool,
+    stage: str,
+    message: str,
+    *,
+    cached: bool | None = None,
+    duration_ms: int | None = None,
+    status: str | None = None,
+) -> None:
     if not enabled:
         return
-    payload = json.dumps(
-        {"stage": stage, "message": message},
-        ensure_ascii=False,
-    )
+    data: dict[str, Any] = {"stage": stage, "message": message}
+    if cached is not None:
+        data["cached"] = cached
+    if duration_ms is not None:
+        data["duration_ms"] = duration_ms
+    if status is not None:
+        data["status"] = status
+    payload = json.dumps(data, ensure_ascii=False)
     print(f"@@PROGRESS {payload}", file=sys.stderr, flush=True)
+
+
+def _run_job_analysis(
+    job_description: str,
+    *,
+    provider: str | None,
+    model: str | None,
+    progress: bool,
+) -> JobAnalysis | None:
+    """Ejecuta la Etapa 1 (JobAnalyzer) y emite su progreso; los fallos no son fatales."""
+    _emit_progress(
+        progress,
+        "analyzing_job",
+        "Analizando requisitos y esquema del puesto",
+        status="active",
+    )
+    try:
+        analysis_result = analyze_job(
+            job_description,
+            provider=provider,
+            model=model,
+            cache=StageCache(),
+        )
+    except (StageError, ProviderError, ValidationError, ValueError):
+        _emit_progress(
+            progress,
+            "analyzing_job",
+            "No se pudo completar el análisis previo; continuando generación",
+            status="error",
+        )
+        return None
+
+    if isinstance(analysis_result, JobAnalysis):
+        job_analysis = analysis_result
+        cached = False
+        elapsed_ms: int | None = None
+    else:
+        job_analysis = analysis_result.data
+        cached = analysis_result.metrics.cached
+        elapsed_ms = analysis_result.metrics.elapsed_ms
+
+    message = (
+        f"Análisis del puesto en caché ({job_analysis.role_title})"
+        if cached
+        else f"Puesto analizado: {job_analysis.role_title}"
+    )
+    _emit_progress(
+        progress,
+        "analyzing_job",
+        message,
+        cached=cached,
+        duration_ms=elapsed_ms,
+        status="cached" if cached else "completed",
+    )
+    return job_analysis
 
 
 def _write_result(
@@ -233,6 +303,7 @@ def _write_result(
     company: CompanyBrief | None,
     schema: ResolvedSchema | None = None,
     judgment: AtsJudgment | None = None,
+    job_analysis: JobAnalysis | None = None,
 ) -> None:
     primary_score = (
         judgment.score
@@ -246,6 +317,9 @@ def _write_result(
         "lang": cv.lang,
         "schema": schema.to_result_dict() if schema is not None else None,
         "company": company.model_dump() if company is not None else None,
+        "job_analysis": (
+            job_analysis.model_dump(mode="json") if job_analysis is not None else None
+        ),
         "keywords": report.matched_keywords,
         "missing_keywords": report.missing_keywords,
         "gaps": cv.gaps,
@@ -336,6 +410,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         profile = _load_profile(resolve_profile(args.profile))
         job_description = _load_job(args.job)
+        job_analysis = _run_job_analysis(
+            job_description,
+            provider=args.provider,
+            model=args.model,
+            progress=args.progress,
+        )
         company: CompanyBrief | None = None
         if args.company or args.company_url:
             _emit_progress(
@@ -446,6 +526,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             company,
             schema=schema,
             judgment=judgment,
+            job_analysis=job_analysis,
         )
     _emit_progress(args.progress, "done", "PDF generado y verificado")
     _print_result(args.out, rendered_cv, report, json_path, judgment=judgment)

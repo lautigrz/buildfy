@@ -131,6 +131,32 @@ export interface AtsJudgment {
   error: string | null;
 }
 
+export type JobRequirementPriority = "must_have" | "nice_to_have";
+
+export interface JobRequirement {
+  id: string;
+  text: string;
+  category: string;
+  priority: JobRequirementPriority;
+  canonical_terms: string[];
+}
+
+export interface JobAnalysis {
+  role_title: string;
+  work_area: string;
+  seniority: string;
+  detected_lang: CvLanguage;
+  recommended_schema: CvSchemaId;
+  responsibilities: string[];
+  requirements: JobRequirement[];
+  technical_knowledge: string[];
+  soft_skills: string[];
+  tools_and_technologies: string[];
+  experience_required: string | null;
+  education_required: string | null;
+  ats_keywords: string[];
+}
+
 export interface CvResult {
   pdf_path: string;
   json_path: string | null;
@@ -138,6 +164,7 @@ export interface CvResult {
   lang: "es" | "en";
   schema?: CvResultSchema | null;
   company?: CompanyInfo | null;
+  job_analysis?: JobAnalysis | null;
   keywords: string[];
   missing_keywords: string[];
   gaps: string[];

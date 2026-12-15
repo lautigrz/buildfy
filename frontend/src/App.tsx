@@ -344,6 +344,19 @@ export default function App() {
     [schemas],
   );
 
+  const handleApplySuggestedSchema = useCallback(
+    (nextId: CvSchemaId) => {
+      applySchemaPreset(nextId);
+      const preset = schemas.find((item) => item.id === nextId);
+      toast.success(
+        preset
+          ? `Esquema aplicado: ${preset.name}.`
+          : `Esquema aplicado: ${nextId.toUpperCase()}.`,
+      );
+    },
+    [applySchemaPreset, schemas],
+  );
+
   const toggleSection = useCallback((key: CvSectionKey) => {
     setSelectedSections((current) => {
       if (current.includes(key)) {
@@ -708,6 +721,8 @@ export default function App() {
             schemaId={schemaId}
             selectedSections={selectedSections}
             includeTechLinks={includeTechLinks}
+            recommendedSchema={result?.job_analysis?.recommended_schema ?? null}
+            onApplyRecommendedSchema={handleApplySuggestedSchema}
             onSchemaChange={(nextId) => applySchemaPreset(nextId)}
             onToggleSection={toggleSection}
             onIncludeTechLinksChange={setIncludeTechLinks}
@@ -740,7 +755,12 @@ export default function App() {
         {result && (
           <footer className="border-t border-border bg-card">
             <div className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6">
-              <ResultNotes result={result} />
+              <ResultNotes
+                result={result}
+                currentSchemaId={schemaId}
+                schemas={schemas}
+                onApplySchema={handleApplySuggestedSchema}
+              />
             </div>
           </footer>
         )}

@@ -68,6 +68,8 @@ interface BriefPanelProps {
   schemaId: CvSchemaId;
   selectedSections: CvSectionKey[];
   includeTechLinks: boolean;
+  recommendedSchema?: CvSchemaId | null;
+  onApplyRecommendedSchema?: (id: CvSchemaId) => void;
   onSchemaChange: (id: CvSchemaId) => void;
   onToggleSection: (key: CvSectionKey) => void;
   onIncludeTechLinksChange: (value: boolean) => void;
@@ -107,6 +109,8 @@ export function BriefPanel({
   schemaId,
   selectedSections,
   includeTechLinks,
+  recommendedSchema = null,
+  onApplyRecommendedSchema,
   onSchemaChange,
   onToggleSection,
   onIncludeTechLinksChange,
@@ -140,6 +144,16 @@ export function BriefPanel({
   const activeSchema =
     schemas.find((item) => item.id === schemaId) ?? schemas[0];
   const availableSections = activeSchema?.available_sections ?? [];
+  const suggestedSchemaPreset =
+    recommendedSchema && recommendedSchema !== schemaId
+      ? (schemas.find((item) => item.id === recommendedSchema) ?? {
+          id: recommendedSchema,
+          name:
+            recommendedSchema === "it"
+              ? "Tecnología / IT"
+              : "General / Primer empleo",
+        })
+      : null;
 
   return (
     <section
@@ -251,6 +265,32 @@ export function BriefPanel({
             </div>
           </div>
         </div>
+
+        {suggestedSchemaPreset && onApplyRecommendedSchema && (
+          <div
+            role="status"
+            className="animate-enter mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning-soft px-2.5 py-1.5 text-xs text-foreground"
+          >
+            <span className="min-w-0 truncate">
+              Sugerido por el puesto:{" "}
+              <strong className="font-medium">
+                {suggestedSchemaPreset.name}
+              </strong>
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={generating}
+              onClick={() =>
+                onApplyRecommendedSchema(suggestedSchemaPreset.id)
+              }
+              className="btn-press h-6 shrink-0 rounded-md border-warning/40 bg-card px-2 text-[11px] font-medium text-foreground hover:bg-background"
+            >
+              Aplicar esquema
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Main flexible workspace: job description fills available space with zero outer scroll */}
