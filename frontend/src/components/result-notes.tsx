@@ -2,6 +2,7 @@ import { Check, CircleAlert } from "lucide-react";
 
 import { FeedbackNotes } from "@/components/feedback-notes";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -11,12 +12,74 @@ import {
 } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import type { CvResult } from "@/types/cv-agent";
+import type {
+  CvResult,
+  CvSchemaId,
+  CvSchemaPreset,
+  JobRequirement,
+} from "@/types/cv-agent";
 
-export function ResultNotes({ result }: { result: CvResult }) {
+interface ResultNotesProps {
+  result: CvResult;
+  currentSchemaId?: CvSchemaId;
+  schemas?: CvSchemaPreset[];
+  onApplySchema?: (id: CvSchemaId) => void;
+}
+
+export function ResultNotes({
+  result,
+  currentSchemaId,
+  schemas,
+  onApplySchema,
+}: ResultNotesProps) {
   const failed = result.checks.filter((check) => !check.passed);
   const judge = result.judge;
   const judgeActive = Boolean(judge?.evaluated && judge.score !== null);
+  const jobAnalysis = result.job_analysis ?? null;
+  const keyRequirements: JobRequirement[] = jobAnalysis
+    ? [
+        ...jobAnalysis.requirements.filter(
+          (req) => req.priority === "must_have",
+        ),
+        ...jobAnalysis.requirements.filter(
+          (req) => req.priority === "nice_to_have",
+        ),
+      ].slice(0, 6)
+    : [];
+  const analyzedMustHave = jobAnalysis
+    ? jobAnalysis.requirements.filter((req) => req.priority === "must_have")
+    : [];
+  const analyzedNiceToHave = jobAnalysis
+    ? jobAnalysis.requirements.filter((req) => req.priority === "nice_to_have")
+    : [];
+  const suggestedSchemaPreset =
+    jobAnalysis &&
+    currentSchemaId &&
+    jobAnalysis.recommended_schema !== currentSchemaId
+      ? (schemas?.find(
+          (item) => item.id === jobAnalysis.recommended_schema,
+        ) ?? {
+          id: jobAnalysis.recommended_schema,
+          name:
+            jobAnalysis.recommended_schema === "it"
+              ? "Tecnología / IT"
+              : "General / Primer empleo",
+        })
+      : null;
+  const recommendedSchemaLabel = jobAnalysis
+    ? (schemas?.find((item) => item.id === jobAnalysis.recommended_schema)
+        ?.name ??
+      (jobAnalysis.recommended_schema === "it"
+        ? "Tecnología / IT"
+        : "General / Primer empleo"))
+    : null;
+  const jobMeta = jobAnalysis
+    ? [
+        jobAnalysis.work_area.trim(),
+        jobAnalysis.seniority.trim(),
+        `Idioma ${jobAnalysis.detected_lang.toUpperCase()}`,
+      ].filter(Boolean)
+    : [];
 
   const verdictMeta =
     judge?.verdict === "alto"
@@ -283,6 +346,124 @@ export function ResultNotes({ result }: { result: CvResult }) {
             </div>
           )}
 
+          {jobAnalysis && (
+            <Card size="sm" className="animate-enter">
+              <CardHeader className="border-b border-border">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <CardTitle className="text-sm">
+                      Puesto detectado · {jobAnalysis.role_title}
+                    </CardTitle>
+                    {jobMeta.length > 0 && (
+                      <CardDescription className="mt-0.5 text-xs">
+                        {jobMeta.join(" · ")}
+                      </CardDescription>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {recommendedSchemaLabel && (
+                      <Badge
+                        variant="outline"
+                        className="rounded-md px-2 py-0.5 text-[11px] font-normal text-muted-foreground"
+                      >
+                        Esquema sugerido: {recommendedSchemaLabel}
+                      </Badge>
+                    )}
+                    {suggestedSchemaPreset && onApplySchema && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onApplySchema(suggestedSchemaPreset.id)}
+                        className="btn-press h-6 rounded-md border-warning/40 bg-warning-soft px-2 text-[11px] font-medium text-foreground hover:bg-warning-soft/80"
+                      >
+                        Aplicar esquema
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-3 text-xs">
+                {(jobAnalysis.experience_required ||
+                  jobAnalysis.education_required) && (
+                  <div className="flex flex-wrap gap-x-5 gap-y-1 text-muted-foreground">
+                    {jobAnalysis.experience_required && (
+                      <span>
+                        <span className="font-medium text-foreground">
+                          Experiencia:{" "}
+                        </span>
+                        {jobAnalysis.experience_required}
+                      </span>
+                    )}
+                    {jobAnalysis.education_required && (
+                      <span>
+                        <span className="font-medium text-foreground">
+                          Educación:{" "}
+                        </span>
+                        {jobAnalysis.education_required}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {keyRequirements.length > 0 ? (
+                  <div>
+                    <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                      <p className="font-medium text-foreground">
+                        Requisitos clave detectados
+                      </p>
+                      {jobAnalysis.requirements.length >
+                        keyRequirements.length && (
+                        <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                          {keyRequirements.length} de{" "}
+                          {jobAnalysis.requirements.length}
+                        </span>
+                      )}
+                    </div>
+                    <ul className="space-y-1.5">
+                      {keyRequirements.map((req) => (
+                        <li
+                          key={req.id}
+                          className="flex items-start justify-between gap-2 border-l-2 border-border pl-3 leading-relaxed text-muted-foreground"
+                        >
+                          <span>{req.text}</span>
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              "mt-0.5 shrink-0 rounded-md px-1.5 py-0 text-[10px] font-medium",
+                              req.priority === "must_have"
+                                ? "border-border bg-muted text-foreground"
+                                : "border-border bg-card text-muted-foreground",
+                            )}
+                          >
+                            {req.priority === "must_have"
+                              ? "Excluyente"
+                              : "Deseable"}
+                          </Badge>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : (
+                  jobAnalysis.responsibilities.length > 0 && (
+                    <div>
+                      <p className="mb-1.5 font-medium text-foreground">
+                        Responsabilidades principales
+                      </p>
+                      <ul className="space-y-1 border-l-2 border-border pl-3 text-muted-foreground">
+                        {jobAnalysis.responsibilities
+                          .slice(0, 4)
+                          .map((resp) => (
+                            <li key={resp}>{resp}</li>
+                          ))}
+                      </ul>
+                    </div>
+                  )
+                )}
+              </CardContent>
+            </Card>
+          )}
+
           {result.company && (
             <Card size="sm" className="animate-enter">
               <CardHeader className="border-b border-border">
@@ -414,6 +595,88 @@ export function ResultNotes({ result }: { result: CvResult }) {
                   </CardContent>
                 </Card>
               )}
+            </div>
+          ) : jobAnalysis && jobAnalysis.requirements.length > 0 ? (
+            <div className="space-y-3">
+              <div className="grid gap-4 lg:grid-cols-2">
+                {analyzedMustHave.length > 0 && (
+                  <Card size="sm" className="animate-enter">
+                    <CardHeader className="border-b border-border">
+                      <CardTitle className="text-sm">
+                        Requisitos excluyentes detectados
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <ul className="space-y-2.5">
+                        {analyzedMustHave.map((item) => (
+                          <li
+                            key={item.id}
+                            className="border-l-2 border-border pl-3"
+                          >
+                            <p className="text-xs font-medium text-foreground">
+                              {item.text}
+                            </p>
+                            {item.canonical_terms.length > 0 && (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {item.canonical_terms.map((term) => (
+                                  <Badge
+                                    key={term}
+                                    variant="secondary"
+                                    className="rounded-md px-1.5 py-0 font-mono text-[10px] font-normal"
+                                  >
+                                    {term}
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </CardContent>
+                  </Card>
+                )}
+
+                {analyzedNiceToHave.length > 0 && (
+                  <Card size="sm" className="animate-enter">
+                    <CardHeader className="border-b border-border">
+                      <CardTitle className="text-sm">
+                        Requisitos deseables detectados
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <ul className="space-y-2.5">
+                        {analyzedNiceToHave.map((item) => (
+                          <li
+                            key={item.id}
+                            className="border-l-2 border-border pl-3"
+                          >
+                            <p className="text-xs font-medium text-foreground">
+                              {item.text}
+                            </p>
+                            {item.canonical_terms.length > 0 && (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {item.canonical_terms.map((term) => (
+                                  <Badge
+                                    key={term}
+                                    variant="secondary"
+                                    className="rounded-md px-1.5 py-0 font-mono text-[10px] font-normal"
+                                  >
+                                    {term}
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </CardContent>
+                  </Card>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Activá el Juez ATS independiente en Opciones avanzadas para
+                evaluar el cumplimiento de cada requisito sobre el PDF final.
+              </p>
             </div>
           ) : (
             <Card size="sm">

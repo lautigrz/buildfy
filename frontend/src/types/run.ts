@@ -3,7 +3,7 @@ export type RunStatus = "idle" | "generating" | "success" | "error";
 export type RunStage =
   | "idle"
   | "loading"
-  | "analyzing"
+  | "analyzing_job"
   | "matching"
   | "company"
   | "llm"

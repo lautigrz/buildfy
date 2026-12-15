@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import io
+import json
 from pathlib import Path
 
 import pytest
@@ -39,3 +41,102 @@ def test_cleanup_pending_pdf_deletes_undownloaded_file(tmp_path: Path) -> None:
 
     assert not staged.exists()
     assert server._PENDING_PDF_PATH is None
+
+
+def test_server_sse_propagates_analyzing_job_and_job_analysis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeProc:
+        def __init__(self, cmd: list[str], **kwargs) -> None:
+            out_path = Path(cmd[cmd.index("--out") + 1])
+            result_path = Path(cmd[cmd.index("--result-json") + 1])
+            out_path.write_bytes(b"%PDF-1.4 fake")
+            result_path.write_text(
+                json.dumps(
+                    {
+                        "pdf_path": str(out_path),
+                        "json_path": None,
+                        "candidate_name": "Lucía Fernández",
+                        "lang": "es",
+                        "job_analysis": {
+                            "role_title": "Repositor",
+                            "work_area": "Logística",
+                            "seniority": "Operativo",
+                            "detected_lang": "es",
+                            "recommended_schema": "general",
+                            "responsibilities": [],
+                            "requirements": [],
+                            "technical_knowledge": [],
+                            "soft_skills": [],
+                            "tools_and_technologies": [],
+                            "experience_required": None,
+                            "education_required": None,
+                            "ats_keywords": [],
+                        },
+                        "keywords": [],
+                        "missing_keywords": [],
+                        "gaps": [],
+                        "ats_passed": True,
+                        "ats_score": 90,
+                        "checks": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.stderr = [
+                '@@PROGRESS {"stage": "analyzing_job", "message": "Analizando", "status": "active"}\n',
+                '@@PROGRESS {"stage": "analyzing_job", "message": "En caché", "cached": true, "duration_ms": 4, "status": "cached"}\n',
+                '@@PROGRESS {"stage": "done", "message": "Listo"}\n',
+            ]
+
+        def wait(self) -> int:
+            return 0
+
+        def kill(self) -> None:
+            pass
+
+    monkeypatch.setattr(server.subprocess, "Popen", FakeProc)
+    request_body = json.dumps(
+        {"jobText": "Descripción de prueba suficientemente larga"}
+    ).encode("utf-8")
+
+    handler = server.CvAgentHandler.__new__(server.CvAgentHandler)
+    handler.headers = {"Content-Length": str(len(request_body))}
+    handler.rfile = io.BytesIO(request_body)
+    handler.wfile = io.BytesIO()
+    handler.send_response = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    handler.send_header = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    handler.end_headers = lambda *args, **kwargs: None  # type: ignore[method-assign]
+
+    try:
+        handler._handle_generate()
+    finally:
+        server._cleanup_pending_pdf()
+
+    body = handler.wfile.getvalue().decode("utf-8")
+    events: list[tuple[str, dict]] = []
+    for block in body.strip().split("\n\n"):
+        event_name = ""
+        data_line = ""
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                event_name = line[6:].strip()
+            elif line.startswith("data:"):
+                data_line = line[5:].strip()
+        if event_name and data_line:
+            events.append((event_name, json.loads(data_line)))
+
+    progress_events = [payload for name, payload in events if name == "progress"]
+    assert any(
+        ev["stage"] == "analyzing_job"
+        and ev.get("cached") is True
+        and ev.get("status") == "cached"
+        for ev in progress_events
+    )
+    result_events = [payload for name, payload in events if name == "result"]
+    assert len(result_events) == 1
+    assert result_events[0]["ok"] is True
+    assert (
+        result_events[0]["result"]["job_analysis"]["recommended_schema"] == "general"
+    )
+    assert result_events[0]["result"]["job_analysis"]["role_title"] == "Repositor"
