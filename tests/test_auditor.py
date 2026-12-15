@@ -821,3 +821,24 @@ def test_judgment_to_audit_report_compatibility() -> None:
         i.severity == "critical" and i.category == "omission"
         for i in converted.issues
     )
+
+
+def test_audit_llm_output_deduplicates_and_truncates_recommendations() -> None:
+    from src.pipeline.auditor import _AuditLLMOutput
+
+    parsed = _AuditLLMOutput.model_validate(
+        {
+            "rubric": {
+                "fidelity_score": 35,
+                "ats_clarity_score": 20,
+                "relevance_coverage_score": 20,
+                "grammar_style_score": 8,
+            },
+            "issues": [],
+            "summary": "CV sólido y trazable.",
+            "recommendations": [f"Recomendación {i}" for i in range(9)]
+            + ["recomendación 0", "   "],
+        }
+    )
+    assert len(parsed.recommendations) == 6
+    assert parsed.recommendations[0] == "Recomendación 0"

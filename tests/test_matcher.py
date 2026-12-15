@@ -963,3 +963,64 @@ def test_match_report_backward_compatibility_and_legacy_cache_backfill(
     assert cached.metrics.cached is True
     assert cached.data.keyword_analysis.exact == first.data.keyword_analysis.exact
     assert cached.data.keyword_analysis.missing == ["Rust"]
+
+
+def test_matcher_rationale_humanizes_internal_ids_and_sanitizes_llm_rationale(
+    profile: Profile,
+) -> None:
+    import re
+    from src.pipeline.matcher import MATCHER_SYSTEM_PROMPT
+
+    assert "matched_source_ids" in MATCHER_SYSTEM_PROMPT
+    assert "NUNCA incluyas IDs internos" in MATCHER_SYSTEM_PROMPT
+
+    job = _make_job(
+        [
+            JobRequirement(
+                id="req_py",
+                text="Experiencia con Python y FastAPI",
+                category="technical",
+                priority="must_have",
+                canonical_terms=["Python", "FastAPI"],
+            ),
+            JobRequirement(
+                id="req_obs",
+                text="Observabilidad distribuida",
+                category="technical",
+                priority="nice_to_have",
+                canonical_terms=["Observabilidad"],
+            ),
+        ],
+        ats_keywords=["Python", "FastAPI"],
+    )
+
+    class RawIdRationaleClient:
+        provider_name = "stub"
+        model = "stub-model"
+
+        def generate(self, **kwargs):
+            return {
+                "resolutions": [
+                    {
+                        "requirement_id": "req_obs",
+                        "status": "related_non_equivalent",
+                        "matched_source_ids": [],
+                        "matched_terms": [],
+                        "rationale": "Relacionado con skill_1234567890 para req_obs.",
+                    }
+                ]
+            }
+
+    result = match_profile_to_job(
+        job,
+        profile,
+        client=RawIdRationaleClient(),
+        use_cache=False,
+    )
+    id_pattern = re.compile(
+        r"\b(?:skill|proj|ach|resp|exp|edu|cert|lang|ref|req)_[A-Za-z0-9_-]+\b"
+    )
+    for match in result.data.requirement_matches:
+        assert not id_pattern.search(match.rationale), match.rationale
+    for detail in result.data.keyword_analysis.details:
+        assert not id_pattern.search(detail.rationale), detail.rationale

@@ -37,14 +37,20 @@ from src.pipeline.auditor import (
 )
 from src.pipeline.base import StageError, StageResult
 from src.pipeline.cache import StageCache
-from src.pipeline.generator import build_traceability_report
+from src.pipeline.generator import (
+    GeneratorError,
+    build_traceability_report,
+    generate_cv,
+)
 from src.pipeline.job_analyzer import JobAnalysis, analyze_job
 from src.pipeline.matcher import MatchReport, match_profile_to_job
 from src.profiles import ProfileStoreError, resolve_profile
-from src.providers import PROVIDER_NAMES, ProviderError
+from src.providers import DEFAULT_MODELS, PROVIDER_NAMES, ProviderError, resolve_provider
 from src.render import RenderError, render_cv_single_page
 from src.schema import CompanyBrief, Profile, TailoredCV, TraceabilityReport
 from src.tailor import TailorError, filter_keywords_to_cv, tailor_cv
+
+_DEFAULT_TAILOR_CV = tailor_cv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_TEMPLATE = PROJECT_ROOT / "templates" / "cv.typ"
@@ -535,6 +541,33 @@ def _safe_extract_text(pdf_path: Path) -> str | None:
         return None
 
 
+def _format_tailor_error(
+    exc: TailorError | GeneratorError,
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+) -> str:
+    try:
+        resolved_provider, resolved_model = resolve_provider(provider, model)
+    except Exception:
+        resolved_provider = provider
+        resolved_model = model or (
+            DEFAULT_MODELS.get(resolved_provider) if resolved_provider else None
+        )
+    if resolved_provider and resolved_model:
+        model_label = f"{resolved_provider}/{resolved_model}"
+    elif resolved_model or resolved_provider:
+        model_label = resolved_model or resolved_provider or "seleccionado"
+    else:
+        model_label = "seleccionado"
+    return (
+        f"El modelo seleccionado ({model_label}) no cumplió las reglas de contenido "
+        "y veracidad tras reintentar la generación.\n"
+        "Sugerencia: volvé a intentar la generación o probá con otro modelo.\n\n"
+        f"Detalle técnico: {exc}"
+    )
+
+
 def _generate_render_and_verify(
     *,
     job_description: str,
@@ -547,6 +580,9 @@ def _generate_render_and_verify(
     keep_json: bool,
     progress: bool,
     fix_request: AuditFixRequest | None = None,
+    job_analysis: JobAnalysis | None = None,
+    match_report: MatchReport | None = None,
+    cache: StageCache | None = None,
 ) -> tuple[TailoredCV, Path | None, dict[str, Any], TraceabilityReport | None, AtsReport]:
     is_repair = fix_request is not None
     _emit_progress(
@@ -560,12 +596,34 @@ def _generate_render_and_verify(
         status="active",
         cached=False if is_repair else None,
     )
-    call_kwargs = (
-        {**tailor_kwargs, "fix_request": fix_request}
-        if is_repair
-        else tailor_kwargs
+    use_generator = (
+        tailor_cv is _DEFAULT_TAILOR_CV
+        and job_analysis is not None
+        and match_report is not None
     )
-    cv = tailor_cv(job_description, profile, **call_kwargs)
+    if use_generator:
+        assert job_analysis is not None and match_report is not None
+        gen_result = generate_cv(
+            job_analysis,
+            match_report,
+            profile,
+            job_description=job_description,
+            lang=tailor_kwargs.get("lang"),
+            company=company,
+            schema=schema,
+            fix_request=fix_request,
+            provider=tailor_kwargs.get("provider"),
+            model=tailor_kwargs.get("model"),
+            cache=cache,
+        )
+        cv = gen_result.data.cv
+    else:
+        call_kwargs = (
+            {**tailor_kwargs, "fix_request": fix_request}
+            if is_repair
+            else tailor_kwargs
+        )
+        cv = tailor_cv(job_description, profile, **call_kwargs)
     payload = build_payload(profile, cv, schema=schema)
 
     _emit_progress(
@@ -916,6 +974,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 tailor_kwargs=tailor_kwargs,
                 keep_json=args.keep_json,
                 progress=args.progress,
+                job_analysis=job_analysis,
+                match_report=match_report,
+                cache=stage_cache,
             )
         )
 
@@ -978,6 +1039,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                         keep_json=args.keep_json,
                         progress=args.progress,
                         fix_request=fix_request,
+                        job_analysis=job_analysis,
+                        match_report=match_report,
+                        cache=stage_cache,
                     )
                 )
                 _emit_progress(
@@ -1041,10 +1105,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 provider=args.judge_provider or args.provider,
                 model=args.judge_model or args.model,
             )
+    except (TailorError, GeneratorError) as exc:
+        formatted = _format_tailor_error(
+            exc, provider=args.provider, model=args.model
+        )
+        print(f"Error: {formatted}", file=sys.stderr)
+        return 2
     except (
         StageError,
         ProviderError,
-        TailorError,
         RenderError,
         AtsError,
         ProfileStoreError,

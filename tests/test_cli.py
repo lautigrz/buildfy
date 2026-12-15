@@ -1042,3 +1042,136 @@ def test_cli_no_audit_alias_matches_no_judge_and_populates_result_fields(
     assert payload["auto_repaired"] is False
     assert payload["auto_repair_attempts"] == 0
     assert payload["resolved_issues"] == []
+
+
+def test_cli_formats_tailor_error_for_user(
+    profile_path: Path,
+    job_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        "src.main.tailor_cv",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            TailorError("repetición excesiva en resumen")
+        ),
+    )
+    code = main(
+        [
+            "--job",
+            str(job_path),
+            "--out",
+            str(tmp_path / "err.pdf"),
+            "--profile",
+            str(profile_path),
+            "--provider",
+            "openai",
+            "--model",
+            "gpt-4o-mini",
+            "--no-judge",
+        ]
+    )
+    assert code == 2
+    stderr = capsys.readouterr().err
+    assert "openai/gpt-4o-mini" in stderr
+    assert "no cumplió las reglas de contenido" in stderr
+    assert "Detalle técnico: repetición excesiva en resumen" in stderr
+
+
+def test_cli_uses_generate_cv_for_traceability_when_tailor_cv_is_default(
+    profile: Profile,
+    profile_path: Path,
+    job_path: Path,
+    tailored_cv: TailoredCV,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.pipeline.generator import CvGenerationOutput, build_traceability_report
+    from src.pipeline.matcher import match_profile_to_job
+
+    normalized = normalize_profile(upgrade_profile_to_v2(profile))
+    exp_item = next(
+        item for item in normalized.id_index.values() if item.kind == "experience"
+    )
+    traced_cv = tailored_cv.model_copy(deep=True)
+    traced_cv.summary_source_ids = [exp_item.id]
+    traced_cv.experience[0].source_experience_id = exp_item.id
+    traced_cv.experience[0].bullets = [
+        TailoredBullet(text=b, source_ids=[exp_item.id])
+        for b in traced_cv.experience[0].bullet_texts
+    ]
+
+    job_analysis = JobAnalysis(
+        role_title="Backend Engineer",
+        seniority="senior",
+        work_area="software_engineering",
+        detected_lang="en",
+        recommended_schema="it",
+        ats_keywords=["Python"],
+    )
+    match_report = match_profile_to_job(
+        job_analysis, normalized, use_llm=False, use_cache=False
+    ).data
+
+    monkeypatch.setattr(
+        "src.main.analyze_job",
+        lambda *args, **kwargs: StageResult(
+            data=job_analysis,
+            metrics=StageMetrics(
+                stage="job_analysis", provider="stub", model="stub-model"
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        "src.main.match_profile_to_job",
+        lambda *args, **kwargs: StageResult(
+            data=match_report,
+            metrics=StageMetrics(
+                stage="profile_matching", provider="stub", model="stub-model"
+            ),
+        ),
+    )
+
+    called: dict[str, bool] = {"generate_cv": False}
+
+    def fake_generate_cv(*args, **kwargs):
+        called["generate_cv"] = True
+        traceability = build_traceability_report(traced_cv, normalized)
+        return StageResult(
+            data=CvGenerationOutput(cv=traced_cv, traceability=traceability),
+            metrics=StageMetrics(
+                stage="cv_generation", provider="stub", model="stub-model"
+            ),
+        )
+
+    monkeypatch.setattr("src.main.generate_cv", fake_generate_cv)
+
+    result_path = tmp_path / "result-traced.json"
+    code = main(
+        [
+            "--job",
+            str(job_path),
+            "--out",
+            str(tmp_path / "traced.pdf"),
+            "--profile",
+            str(profile_path),
+            "--no-judge",
+            "--result-json",
+            str(result_path),
+        ]
+    )
+    assert code == 0
+    assert called["generate_cv"] is True
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    traceability = payload["traceability"]
+    assert traceability["missing_source_ids"] == []
+    summary_entry = next(
+        e for e in traceability["entries"] if e["section"] == "summary"
+    )
+    assert [s["id"] for s in summary_entry["sources"]] == [exp_item.id]
+    exp_bullet_entry = next(
+        e for e in traceability["entries"] if e["section"] == "experience_bullet"
+    )
+    assert [s["id"] for s in exp_bullet_entry["sources"]] == [exp_item.id]
+    assert "summary" not in traceability["untraced_items"]

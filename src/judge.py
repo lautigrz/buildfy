@@ -11,10 +11,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import os
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from src.ats import AtsReport
 from src.cv_schemas import ResolvedSchema, resolve_schema
@@ -98,6 +99,72 @@ class JudgeLLMOutput(_StrictModel):
         max_length=4,
         description="Entre 2 y 4 recomendaciones concretas y accionables en español.",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _dedupe_and_truncate_lists(cls, data: Any) -> Any:
+        if not isinstance(data, Mapping):
+            return data
+        normalized = dict(data)
+
+        def _clean_str_list(values: Any, limit: int) -> Any:
+            if not isinstance(values, list):
+                return values
+            seen: set[str] = set()
+            result: list[str] = []
+            for item in values:
+                if not isinstance(item, str):
+                    result.append(item)
+                    if len(result) >= limit:
+                        break
+                    continue
+                cleaned = item.strip()
+                key = cleaned.casefold()
+                if cleaned and key not in seen:
+                    seen.add(key)
+                    result.append(cleaned)
+                    if len(result) >= limit:
+                        break
+            return result
+
+        def _clean_req_list(values: Any, limit: int) -> Any:
+            if not isinstance(values, list):
+                return values
+            seen: set[str] = set()
+            result: list[Any] = []
+            for item in values:
+                req_text: str | None = None
+                if isinstance(item, Mapping):
+                    raw_req = item.get("requirement")
+                    if isinstance(raw_req, str):
+                        req_text = raw_req.strip().casefold()
+                elif isinstance(item, RequirementCheck):
+                    req_text = item.requirement.strip().casefold()
+                if req_text:
+                    if req_text in seen:
+                        continue
+                    seen.add(req_text)
+                result.append(item)
+                if len(result) >= limit:
+                    break
+            return result
+
+        for field_name, limit in (
+            ("matched_keywords", 20),
+            ("missing_keywords", 15),
+            ("recommendations", 4),
+        ):
+            if field_name in normalized:
+                normalized[field_name] = _clean_str_list(normalized[field_name], limit)
+
+        for field_name, limit in (
+            ("must_have", 8),
+            ("nice_to_have", 6),
+        ):
+            if field_name in normalized:
+                normalized[field_name] = _clean_req_list(normalized[field_name], limit)
+
+        return normalized
 
 
 class AtsJudgment(_StrictModel):

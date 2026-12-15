@@ -837,3 +837,48 @@ def test_generator_fallback_skills_attach_source_skill_ids() -> None:
     assert "TailoredBullet" in system_prompt
     user_prompt = build_generator_user_prompt(job_analysis, match_report, profile)
     assert "exp_nimbus" in user_prompt
+
+
+def test_render_cv_single_page_preserves_bullet_source_ids(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.main import build_payload
+    from src.render import _serialize_for_typst, render_cv_single_page
+
+    profile = _v2_profile()
+    traced_cv = TailoredCV.model_validate(_traceable_cv_dict())
+    payload = build_payload(profile, traced_cv)
+
+    # Verifica que _serialize_for_typst aplana para Typst sin mutar el payload original.
+    typst_payload = _serialize_for_typst(payload)
+    assert isinstance(typst_payload["experience"][0]["bullets"][0], str)
+    assert isinstance(payload["experience"][0]["bullets"][0], dict)
+    assert payload["experience"][0]["bullets"][0]["source_ids"]
+
+    # Simula un primer intento de 2 páginas que obliga a recortar y verifica que fit.data conserva source_ids.
+    calls = {"count": 0}
+
+    def fake_render_cv(data, out_path, template_path):
+        calls["count"] += 1
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(b"%PDF-1.4\n")
+        return out_path
+
+    def fake_pdf_pages(path):
+        return 2 if calls["count"] == 1 else 1
+
+    monkeypatch.setattr("src.render.render_cv", fake_render_cv)
+    monkeypatch.setattr("src.render._pdf_pages", fake_pdf_pages)
+
+    fit = render_cv_single_page(
+        payload, tmp_path / "out.pdf", tmp_path / "cv.typ"
+    )
+    assert fit.page_count == 1
+    first_bullet = fit.data["experience"][0]["bullets"][0]
+    assert isinstance(first_bullet, dict)
+    assert first_bullet["source_ids"] == ["ach_nimbus_1"]
+    revalidated = TailoredCV.model_validate(
+        {k: v for k, v in fit.data.items() if k not in {"personal", "layout", "schema"}}
+    )
+    assert revalidated.experience[0].bullets[0].source_ids == ["ach_nimbus_1"]

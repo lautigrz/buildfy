@@ -223,3 +223,36 @@ def test_cli_judge_primary_score_and_no_judge_flag(
     payload_no_judge = json.loads(result_no_judge.read_text(encoding="utf-8"))
     assert payload_no_judge["judge"] is None
     assert payload_no_judge["ats_score"] == payload_no_judge["technical_score"]
+
+
+def test_judge_llm_output_deduplicates_and_truncates_oversized_lists() -> None:
+    from src.judge import JudgeLLMOutput
+
+    raw = {
+        "rubric": {
+            "must_have_score": 32,
+            "experience_score": 20,
+            "skills_keywords_score": 16,
+            "clarity_fit_score": 12,
+        },
+        "must_have": [
+            {"requirement": f"Req {i}", "status": "met", "evidence": "Ev"}
+            for i in range(10)
+        ]
+        + [{"requirement": "req 0", "status": "met", "evidence": "Dup"}],
+        "nice_to_have": [
+            {"requirement": f"Nice {i}", "status": "partial", "evidence": None}
+            for i in range(8)
+        ],
+        "matched_keywords": [f"kw{i}" for i in range(28)] + ["KW0", "  kw1  ", ""],
+        "missing_keywords": [f"miss{i}" for i in range(18)] + ["MISS0"],
+        "summary": "Buen ajuste general.",
+        "recommendations": [f"Rec {i}" for i in range(6)] + ["rec 0"],
+    }
+    parsed = JudgeLLMOutput.model_validate(raw)
+    assert len(parsed.must_have) == 8
+    assert len(parsed.nice_to_have) == 6
+    assert len(parsed.matched_keywords) == 20
+    assert len(parsed.missing_keywords) == 15
+    assert len(parsed.recommendations) == 4
+    assert parsed.matched_keywords[0] == "kw0"
