@@ -1,6 +1,7 @@
 import { Check, CircleAlert } from "lucide-react";
 
 import { FeedbackNotes } from "@/components/feedback-notes";
+import { TraceabilityInspector } from "@/components/traceability-inspector";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -172,6 +173,7 @@ export function ResultNotes({
           <TabsTrigger value="summary">Resumen y puntaje</TabsTrigger>
           <TabsTrigger value="requirements">Requisitos</TabsTrigger>
           <TabsTrigger value="feedback">Selección y keywords</TabsTrigger>
+          <TabsTrigger value="traceability">Trazabilidad</TabsTrigger>
         </TabsList>
 
         <TabsContent value="summary" className="mt-3 space-y-4">
@@ -742,6 +744,10 @@ export function ResultNotes({
               />
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="traceability" className="mt-3">
+          <TraceabilityInspector result={result} />
         </TabsContent>
       </Tabs>
     </section>
