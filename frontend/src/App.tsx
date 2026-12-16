@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Info } from "lucide-react";
 import { toast } from "sonner";
 
 import { BriefPanel } from "@/components/brief-panel";
+import { CvEditorPanel } from "@/components/cv-editor-panel";
 import { PreAnalysisPanel } from "@/components/pre-analysis-panel";
 import {
   ProfileEditorModal,
@@ -10,23 +12,34 @@ import {
 import { ProofPanel } from "@/components/proof-panel";
 import { ResultNotes } from "@/components/result-notes";
 import { TopBar } from "@/components/top-bar";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Toaster } from "@/components/ui/sonner";
 import { getCvAgentApi } from "@/lib/browser-api";
+import {
+  cloneCv,
+  cvEquals,
+  normalizeDraftForSubmit,
+  validateCvDraft,
+} from "@/lib/cv-draft";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { base64ToBytes, downloadPdf } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
 import type {
+  CompanyInfo,
   ConfigResponse,
   CvLanguageOption,
   CvResult,
   CvSchemaId,
   CvSchemaPreset,
   CvSectionKey,
+  JobAnalysis,
+  MatchReport,
   PreAnalysisResult,
   ProfileSummary,
   ProgressEvent,
   SampleJob,
   SchemaSuggestion,
+  TailoredCvData,
 } from "@/types/cv-agent";
 import type {
   RunMode,
@@ -205,6 +218,17 @@ const FALLBACK_SCHEMAS: CvSchemaPreset[] = [
   },
 ];
 
+interface GenerationContext {
+  jobText: string;
+  profileId: string | null;
+  schemaId: CvSchemaId;
+  sections: CvSectionKey[];
+  includeTechLinks: boolean;
+  company: CompanyInfo | null;
+  jobAnalysis: JobAnalysis | null;
+  matchReport: MatchReport | null;
+}
+
 export default function App() {
   const [jobText, setJobText] = useState("");
   const [companyName, setCompanyName] = useState("");
@@ -248,6 +272,22 @@ export default function App() {
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [profileEditorMode, setProfileEditorMode] =
     useState<ProfileEditorMode>("edit");
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [cvDraft, setCvDraft] = useState<TailoredCvData | null>(null);
+  const [renderedCv, setRenderedCv] = useState<TailoredCvData | null>(null);
+  const [originalCv, setOriginalCv] = useState<TailoredCvData | null>(null);
+  const [generationContext, setGenerationContext] =
+    useState<GenerationContext | null>(null);
+  const [isRerendering, setIsRerendering] = useState(false);
+  const [rerenderError, setRerenderError] = useState<string | null>(null);
+  const [autoApply, setAutoApply] = useState(true);
+  const rerenderingRef = useRef(false);
+  const lastSubmittedJsonRef = useRef<string | null>(null);
+  const draftRef = useRef<TailoredCvData | null>(null);
+
+  useEffect(() => {
+    draftRef.current = cvDraft;
+  }, [cvDraft]);
 
   const refreshConfig = useCallback(async () => {
     const api = getCvAgentApi();
@@ -451,6 +491,7 @@ export default function App() {
     const api = getCvAgentApi();
     if (!api) return;
     return api.onProgress((event: ProgressEvent) => {
+      if (rerenderingRef.current) return;
       stageRef.current = event.stage;
       setStage(event.stage);
       setStageMessage(event.message ?? null);
@@ -565,6 +606,21 @@ export default function App() {
       return;
     }
 
+    const requestJobText = job;
+    const requestProfileId = profileId;
+    const requestSchemaId = schemaId;
+    const requestSections = [...selectedSections];
+    const requestIncludeTechLinks = includeTechLinks;
+
+    setEditorOpen(false);
+    setCvDraft(null);
+    draftRef.current = null;
+    setRenderedCv(null);
+    setOriginalCv(null);
+    setGenerationContext(null);
+    setRerenderError(null);
+    lastSubmittedJsonRef.current = null;
+
     setRunMode("generate");
     setRightView("pdf");
     setStatus("generating");
@@ -582,16 +638,16 @@ export default function App() {
 
     try {
       const response = await api.generate({
-        jobText: job,
+        jobText: requestJobText,
         provider: selectedProvider ?? undefined,
         model: selectedModel?.trim() || undefined,
-        profile: profileId ?? undefined,
+        profile: requestProfileId ?? undefined,
         company: companyName.trim() || undefined,
         companyUrl: companyUrl.trim() || undefined,
         lang: lang === "auto" ? undefined : lang,
-        schema: schemaId,
-        sections: selectedSections,
-        includeTechLinks,
+        schema: requestSchemaId,
+        sections: requestSections,
+        includeTechLinks: requestIncludeTechLinks,
         useJudge,
       });
 
@@ -625,6 +681,21 @@ export default function App() {
       setFileName(`${suggested}.pdf`);
       setDownloadName(suggested);
       setResult(response.result ?? null);
+
+      const generatedCv = response.result?.cv ?? null;
+      setOriginalCv(generatedCv ? cloneCv(generatedCv) : null);
+      setRenderedCv(generatedCv ? cloneCv(generatedCv) : null);
+      setGenerationContext({
+        jobText: requestJobText,
+        profileId: requestProfileId,
+        schemaId: requestSchemaId,
+        sections: requestSections,
+        includeTechLinks: requestIncludeTechLinks,
+        company: response.result?.company ?? null,
+        jobAnalysis: response.result?.job_analysis ?? null,
+        matchReport: response.result?.match_report ?? null,
+      });
+
       setStatus("success");
       stageRef.current = "done";
       setStage("done");
@@ -663,8 +734,188 @@ export default function App() {
     useJudge,
   ]);
 
+  const editorIssues = useMemo(() => {
+    if (!cvDraft || !generationContext) return [];
+    return validateCvDraft(cvDraft, generationContext.sections);
+  }, [cvDraft, generationContext]);
+
+  const editorDirty = Boolean(
+    cvDraft && renderedCv && !cvEquals(cvDraft, renderedCv),
+  );
+
+  const openEditor = useCallback(() => {
+    if (!renderedCv) {
+      toast.error(
+        "Este resultado no incluye el contenido editable. Volvé a generar el CV.",
+      );
+      return;
+    }
+    setRightView("pdf");
+    if (editorOpen) {
+      return;
+    }
+    const cloned = cloneCv(renderedCv);
+    setCvDraft(cloned);
+    draftRef.current = cloned;
+    setRerenderError(null);
+    lastSubmittedJsonRef.current = null;
+    setEditorOpen(true);
+  }, [editorOpen, renderedCv]);
+
+  const rerender = useCallback(async () => {
+    const busy = status === "generating" || status === "analyzing";
+    if (
+      busy ||
+      rerenderingRef.current ||
+      !cvDraft ||
+      !generationContext ||
+      editorIssues.length > 0
+    ) {
+      return;
+    }
+
+    const api = getCvAgentApi();
+    if (!api?.rerender) {
+      toast.error(
+        "La recompilación en vivo no está disponible en este entorno.",
+      );
+      return;
+    }
+
+    const submitted = normalizeDraftForSubmit(cvDraft);
+    const submittedJson = JSON.stringify(submitted);
+    lastSubmittedJsonRef.current = submittedJson;
+    rerenderingRef.current = true;
+    setIsRerendering(true);
+    setRerenderError(null);
+
+    try {
+      const response = await api.rerender({
+        cv: submitted,
+        jobText: generationContext.jobText,
+        profile: generationContext.profileId ?? undefined,
+        schema: generationContext.schemaId,
+        sections: generationContext.sections,
+        includeTechLinks: generationContext.includeTechLinks,
+        company: generationContext.company,
+        baseResult: {
+          job_analysis: generationContext.jobAnalysis ?? undefined,
+          match_report: generationContext.matchReport ?? undefined,
+          cv: originalCv ?? undefined,
+        },
+      });
+
+      if (response.canceled) {
+        return;
+      }
+
+      if (!response.ok || !response.pdfBase64) {
+        const message = response.error ?? "No se pudo recompilar el PDF.";
+        setRerenderError(message);
+        toast.error("No se pudo recompilar el PDF.");
+        return;
+      }
+
+      setPdfBase64(response.pdfBase64);
+      setPdfBytes(base64ToBytes(response.pdfBase64));
+      if (response.result !== undefined) {
+        setResult(response.result);
+      }
+
+      const newCv = response.result?.cv ?? submitted;
+      setRenderedCv(cloneCv(newCv));
+
+      const currentDraftNormalized = draftRef.current
+        ? JSON.stringify(normalizeDraftForSubmit(draftRef.current))
+        : null;
+      if (
+        response.result?.manual_edit?.trimmed ||
+        currentDraftNormalized === submittedJson
+      ) {
+        const synced = cloneCv(newCv);
+        setCvDraft(synced);
+        draftRef.current = synced;
+        lastSubmittedJsonRef.current = JSON.stringify(
+          normalizeDraftForSubmit(synced),
+        );
+      }
+
+      if (response.result?.manual_edit?.trimmed) {
+        toast.warning(
+          "PDF recompilado con ajustes automáticos para entrar en una página A4.",
+        );
+      } else if (response.result?.ats_passed === false) {
+        toast.warning("PDF recompilado. El ATS marcó observaciones.");
+      } else {
+        toast.success("PDF recompilado.");
+      }
+    } catch (reason) {
+      const message =
+        reason instanceof Error
+          ? reason.message
+          : "Error inesperado al recompilar.";
+      setRerenderError(message);
+      toast.error("No se pudo recompilar el PDF.");
+    } finally {
+      rerenderingRef.current = false;
+      setIsRerendering(false);
+    }
+  }, [cvDraft, editorIssues.length, generationContext, originalCv, status]);
+
+  useEffect(() => {
+    if (
+      !autoApply ||
+      !editorOpen ||
+      !editorDirty ||
+      editorIssues.length > 0 ||
+      isRerendering ||
+      !cvDraft
+    ) {
+      return;
+    }
+    if (
+      JSON.stringify(normalizeDraftForSubmit(cvDraft)) ===
+      lastSubmittedJsonRef.current
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void rerender();
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [
+    autoApply,
+    cvDraft,
+    editorDirty,
+    editorIssues.length,
+    editorOpen,
+    isRerendering,
+    rerender,
+  ]);
+
+  const revertEditor = useCallback(() => {
+    if (!renderedCv || isRerendering) return;
+    const cloned = cloneCv(renderedCv);
+    setCvDraft(cloned);
+    draftRef.current = cloned;
+    setRerenderError(null);
+    lastSubmittedJsonRef.current = null;
+  }, [isRerendering, renderedCv]);
+
+  const closeEditor = useCallback(() => {
+    if (editorDirty) {
+      const confirmed = window.confirm(
+        "Tenés cambios sin aplicar. ¿Cerrar el editor y descartarlos?",
+      );
+      if (!confirmed) return;
+    }
+    setEditorOpen(false);
+    setRerenderError(null);
+  }, [editorDirty]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (editorOpen) return;
       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
         event.preventDefault();
         void generate();
@@ -672,7 +923,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [generate]);
+  }, [editorOpen, generate]);
 
   const cancel = useCallback(async () => {
     await getCvAgentApi().cancel();
@@ -827,56 +1078,77 @@ export default function App() {
         />
 
         <main className="mx-auto grid min-h-0 w-full max-w-[1600px] flex-1 grid-cols-1 lg:h-[calc(100dvh-3.5rem)] lg:grid-cols-[minmax(400px,44%)_1fr] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
-          <BriefPanel
-            jobText={jobText}
-            onJobTextChange={setJobText}
-            onAnalyze={() => void analyze()}
-            onGenerate={() => void generate()}
-            onCancel={() => void cancel()}
-            samples={samples}
-            onLoadSample={(sample) => void loadSample(sample)}
-            onClear={clearJob}
-            status={status}
-            runMode={runMode}
-            stage={stage}
-            stageHistory={stageHistory}
-            stageMessage={stageMessage}
-            config={config}
-            profiles={profiles}
-            profilesLoading={profilesLoading}
-            profileId={profileId}
-            onProfileChange={handleProfileChange}
-            onImportProfile={() => void importProfile()}
-            onEditProfile={() => {
-              setProfileEditorMode("edit");
-              setProfileEditorOpen(true);
-            }}
-            onCreateOrImportProfile={() => {
-              setProfileEditorMode("import");
-              setProfileEditorOpen(true);
-            }}
-            schemas={schemas}
-            schemaId={schemaId}
-            selectedSections={selectedSections}
-            includeTechLinks={includeTechLinks}
-            recommendedSchema={recommendedSchema}
-            onApplyRecommendedSchema={handleApplySuggestedSchema}
-            onSchemaChange={(nextId) => applySchemaPreset(nextId)}
-            onToggleSection={toggleSection}
-            onIncludeTechLinksChange={setIncludeTechLinks}
-            useJudge={useJudge}
-            onUseJudgeChange={setUseJudge}
-            provider={selectedProvider}
-            model={selectedModel}
-            companyName={companyName}
-            companyUrl={companyUrl}
-            onCompanyNameChange={setCompanyName}
-            onCompanyUrlChange={setCompanyUrl}
-            lang={lang}
-            onLangChange={setLang}
-            error={error}
-            atsPassed={result?.ats_passed}
-          />
+          {editorOpen && cvDraft && generationContext ? (
+            <CvEditorPanel
+              draft={cvDraft}
+              onDraftChange={(next) => {
+                draftRef.current = next;
+                setCvDraft(next);
+              }}
+              sections={generationContext.sections}
+              issues={editorIssues}
+              isRendering={isRerendering}
+              dirty={editorDirty}
+              autoApply={autoApply}
+              onAutoApplyChange={setAutoApply}
+              onApply={() => void rerender()}
+              onRevert={revertEditor}
+              onClose={closeEditor}
+              result={result}
+              renderError={rerenderError}
+            />
+          ) : (
+            <BriefPanel
+              jobText={jobText}
+              onJobTextChange={setJobText}
+              onAnalyze={() => void analyze()}
+              onGenerate={() => void generate()}
+              onCancel={() => void cancel()}
+              samples={samples}
+              onLoadSample={(sample) => void loadSample(sample)}
+              onClear={clearJob}
+              status={status}
+              runMode={runMode}
+              stage={stage}
+              stageHistory={stageHistory}
+              stageMessage={stageMessage}
+              config={config}
+              profiles={profiles}
+              profilesLoading={profilesLoading}
+              profileId={profileId}
+              onProfileChange={handleProfileChange}
+              onImportProfile={() => void importProfile()}
+              onEditProfile={() => {
+                setProfileEditorMode("edit");
+                setProfileEditorOpen(true);
+              }}
+              onCreateOrImportProfile={() => {
+                setProfileEditorMode("import");
+                setProfileEditorOpen(true);
+              }}
+              schemas={schemas}
+              schemaId={schemaId}
+              selectedSections={selectedSections}
+              includeTechLinks={includeTechLinks}
+              recommendedSchema={recommendedSchema}
+              onApplyRecommendedSchema={handleApplySuggestedSchema}
+              onSchemaChange={(nextId) => applySchemaPreset(nextId)}
+              onToggleSection={toggleSection}
+              onIncludeTechLinksChange={setIncludeTechLinks}
+              useJudge={useJudge}
+              onUseJudgeChange={setUseJudge}
+              provider={selectedProvider}
+              model={selectedModel}
+              companyName={companyName}
+              companyUrl={companyUrl}
+              onCompanyNameChange={setCompanyName}
+              onCompanyUrlChange={setCompanyUrl}
+              lang={lang}
+              onLangChange={setLang}
+              error={error}
+              atsPassed={result?.ats_passed}
+            />
+          )}
           {rightView === "analysis" && preAnalysis ? (
             <PreAnalysisPanel
               analysis={preAnalysis}
@@ -899,6 +1171,10 @@ export default function App() {
               onDownloadNameChange={setDownloadName}
               isGenerating={status === "generating"}
               isAnalyzing={status === "analyzing"}
+              isRerendering={isRerendering}
+              canEdit={Boolean(renderedCv)}
+              isEditing={editorOpen}
+              onEdit={openEditor}
               hasPreAnalysis={Boolean(preAnalysis)}
               onShowPreAnalysis={() => setRightView("analysis")}
               result={result}
@@ -911,7 +1187,17 @@ export default function App() {
 
         {result && (
           <footer className="border-t border-border bg-card">
-            <div className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6">
+            <div className="mx-auto w-full max-w-[1600px] space-y-4 px-4 py-6 sm:px-6">
+              {result.manual_edit?.edited && (
+                <Alert className="border-border bg-muted/40 text-foreground">
+                  <Info className="size-4 text-muted-foreground" />
+                  <AlertDescription className="text-xs text-foreground">
+                    CV editado manualmente · sin llamadas al LLM. La auditoría y
+                    el juez ATS no se re-ejecutan; el score corresponde a la
+                    verificación técnica.
+                  </AlertDescription>
+                </Alert>
+              )}
               <ResultNotes
                 result={result}
                 currentSchemaId={schemaId}

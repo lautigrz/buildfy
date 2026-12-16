@@ -165,6 +165,26 @@ def _run_cli_with_sse(
     return code, result_payload, "\n".join(stderr_lines).strip()
 
 
+def _append_schema_and_profile_flags(cmd: list[str], body: dict[str, Any]) -> None:
+    if body.get("profile"):
+        cmd.extend(["--profile", str(body["profile"])])
+    if body.get("schema") in SCHEMA_IDS:
+        cmd.extend(["--schema", str(body["schema"])])
+    raw_sections = body.get("sections")
+    if isinstance(raw_sections, list):
+        valid_sections = [
+            str(item).strip().lower()
+            for item in raw_sections
+            if str(item).strip().lower() in SECTION_KEYS
+        ]
+        if valid_sections:
+            cmd.extend(["--sections", ",".join(valid_sections)])
+    if isinstance(body.get("includeTechLinks"), bool):
+        cmd.append(
+            "--tech-links" if body["includeTechLinks"] else "--no-tech-links"
+        )
+
+
 class CvAgentHandler(BaseHTTPRequestHandler):
     """Manejador HTTP para la API y archivos estáticos del frontend."""
 
@@ -278,6 +298,10 @@ class CvAgentHandler(BaseHTTPRequestHandler):
 
         if path == "/api/generate":
             self._handle_generate()
+            return
+
+        if path == "/api/rerender":
+            self._handle_rerender()
             return
 
         if path == "/api/pdf/save":
@@ -571,29 +595,13 @@ class CvAgentHandler(BaseHTTPRequestHandler):
                 cmd.extend(["--provider", str(body["provider"])])
             if body.get("model"):
                 cmd.extend(["--model", str(body["model"])])
-            if body.get("profile"):
-                cmd.extend(["--profile", str(body["profile"])])
             if body.get("company"):
                 cmd.extend(["--company", str(body["company"])])
             if body.get("companyUrl"):
                 cmd.extend(["--company-url", str(body["companyUrl"])])
             if body.get("lang") in ("es", "en"):
                 cmd.extend(["--lang", str(body["lang"])])
-            if body.get("schema") in SCHEMA_IDS:
-                cmd.extend(["--schema", str(body["schema"])])
-            raw_sections = body.get("sections")
-            if isinstance(raw_sections, list):
-                valid_sections = [
-                    str(item).strip().lower()
-                    for item in raw_sections
-                    if str(item).strip().lower() in SECTION_KEYS
-                ]
-                if valid_sections:
-                    cmd.extend(["--sections", ",".join(valid_sections)])
-            if isinstance(body.get("includeTechLinks"), bool):
-                cmd.append(
-                    "--tech-links" if body["includeTechLinks"] else "--no-tech-links"
-                )
+            _append_schema_and_profile_flags(cmd, body)
             if isinstance(body.get("useJudge"), bool):
                 cmd.append("--judge" if body["useJudge"] else "--no-judge")
             if isinstance(body.get("autoRepair"), bool):
@@ -624,6 +632,120 @@ class CvAgentHandler(BaseHTTPRequestHandler):
 
             staged_pdf.unlink(missing_ok=True)
             error_msg = stderr_text or f"Error al generar el CV (código {code})."
+            _send_sse(
+                self,
+                "result",
+                {
+                    "ok": False,
+                    "code": code,
+                    "result": result_payload,
+                    "error": error_msg,
+                },
+            )
+
+    def _handle_rerender(self) -> None:
+        global _PENDING_PDF_PATH, _SAVED_PDF_PATH
+        try:
+            body = _read_json_body(self)
+        except (ValueError, json.JSONDecodeError) as exc:
+            _send_json(self, HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        cv_payload = body.get("cv")
+        job_text = str(body.get("jobText") or "").strip()
+        if not isinstance(cv_payload, dict) or not job_text:
+            _send_json(
+                self,
+                HTTPStatus.BAD_REQUEST,
+                {
+                    "ok": False,
+                    "error": "Enviá el objeto 'cv' editado y la descripción del puesto para recompilar.",
+                },
+            )
+            return
+
+        _begin_sse(self)
+        load_dotenv_if_present(PROJECT_ROOT / ".env")
+
+        with tempfile.TemporaryDirectory(prefix="cv-web-rerender-") as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            cv_file = tmp_path / "cv.json"
+            job_file = tmp_path / "job.txt"
+            result_file = tmp_path / "result.json"
+            cv_file.write_text(
+                json.dumps(cv_payload, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            job_file.write_text(job_text, encoding="utf-8")
+
+            company_file: Path | None = None
+            if isinstance(body.get("company"), dict):
+                company_file = tmp_path / "company.json"
+                company_file.write_text(
+                    json.dumps(body["company"], ensure_ascii=False),
+                    encoding="utf-8",
+                )
+
+            base_result_file: Path | None = None
+            if isinstance(body.get("baseResult"), dict):
+                base_result_file = tmp_path / "base-result.json"
+                base_result_file.write_text(
+                    json.dumps(body["baseResult"], ensure_ascii=False),
+                    encoding="utf-8",
+                )
+
+            staged_fd, staged_name = tempfile.mkstemp(prefix="cv-preview-", suffix=".pdf")
+            os.close(staged_fd)
+            staged_pdf = Path(staged_name)
+            staged_pdf.unlink(missing_ok=True)
+
+            cmd = [
+                sys.executable,
+                "-m",
+                "src.main",
+                "rerender",
+                "--cv",
+                str(cv_file),
+                "--job",
+                str(job_file),
+                "--out",
+                str(staged_pdf),
+                "--result-json",
+                str(result_file),
+                "--progress",
+            ]
+            _append_schema_and_profile_flags(cmd, body)
+            if company_file is not None:
+                cmd.extend(["--company-json", str(company_file)])
+            if base_result_file is not None:
+                cmd.extend(["--base-result", str(base_result_file)])
+
+            outcome = _run_cli_with_sse(self, cmd, result_file)
+            if outcome is None:
+                staged_pdf.unlink(missing_ok=True)
+                return
+            code, result_payload, stderr_text = outcome
+
+            if code in (0, 1) and staged_pdf.is_file():
+                _cleanup_pending_pdf()
+                _SAVED_PDF_PATH = None
+                _PENDING_PDF_PATH = staged_pdf
+                pdf_b64 = base64.b64encode(staged_pdf.read_bytes()).decode("ascii")
+                _send_sse(
+                    self,
+                    "result",
+                    {
+                        "ok": True,
+                        "code": code,
+                        "pdfBase64": pdf_b64,
+                        "fileName": "cv.pdf",
+                        "result": result_payload,
+                    },
+                )
+                return
+
+            staged_pdf.unlink(missing_ok=True)
+            error_msg = stderr_text or f"Error al recompilar el CV editado (código {code})."
             _send_sse(
                 self,
                 "result",

@@ -35,6 +35,7 @@ A React/Electron desktop UI shells out to the Python CLI; there is no HTTP serve
 - The UI language selector sends `--lang es|en` (or nothing for auto-detect). Profiles may include optional English equivalents (`company_en`, `title_en`, `name_en`, `degree_en`, `institution_en`, `issuer_en`, `name_en`/`level_en`); the prompt uses them for `en` and the validator/feedback accept either the base or English value. Never accept a translated proper field that has no English equivalent in the profile.
 - Rendering copies the template and a generated `data.json` into a temp dir, so the template must read `json("data.json")` and cannot rely on sibling files. The template imports the vendored `@preview/silver-dev-cv:1.0.2` package from `templates/vendor/typst/packages`; `render.py` passes that path as Typst's package path. The Python `typst` package is preferred, CLI `typst` is the fallback.
 - Render/ATS tests auto-skip when Typst is unavailable (`typst_available`). Touch rendering only with Typst installed and run the full suite.
+- The `rerender` subcommand (`src/rerender.py`, `src/main.py`) recompiles an edited `TailoredCV` JSON to PDF + technical ATS verification without LLM calls; the result JSON includes `cv` (`TailoredCV`) and `manual_edit` (`None` on normal generation, or edit/warning/trim metadata on `rerender`). Keep this payload contract in sync across `src/main.py`, `src/server.py`, `frontend/electron/main.cjs`, and `frontend/src/types/cv-agent.ts`.
 - Requires Python 3.11+ and Node 20.19+ or 22.12+.
 
 ## Domain invariants

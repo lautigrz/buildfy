@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld("cvAgent", {
   importProfile: () => ipcRenderer.invoke("cv:import-profile"),
   analyze: (payload) => ipcRenderer.invoke("cv:analyze", payload),
   generate: (payload) => ipcRenderer.invoke("cv:generate", payload),
+  rerender: (payload) => ipcRenderer.invoke("cv:rerender", payload),
   cancel: () => ipcRenderer.invoke("cv:cancel"),
   listSamples: () => ipcRenderer.invoke("cv:list-samples"),
   loadSample: (sampleId) => ipcRenderer.invoke("cv:load-sample", sampleId),

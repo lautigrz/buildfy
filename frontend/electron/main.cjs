@@ -801,6 +801,32 @@ ipcMain.handle("cv:analyze", async (_event, payload) => {
   );
 });
 
+function parseRenderOptions(payload) {
+  const schema = optionalString(payload?.schema, 32);
+  const sections = Array.isArray(payload?.sections)
+    ? payload.sections
+        .filter((item) => typeof item === "string")
+        .map((item) => item.trim().toLowerCase())
+        .filter((item) => /^[a-z_]+$/.test(item))
+    : [];
+  const includeTechLinks =
+    typeof payload?.includeTechLinks === "boolean"
+      ? payload.includeTechLinks
+      : null;
+  return { schema, sections, includeTechLinks };
+}
+
+function removeFilesQuietly(files) {
+  for (const file of files) {
+    if (!file) continue;
+    try {
+      fs.rmSync(file, { force: true });
+    } catch {
+      /* noop */
+    }
+  }
+}
+
 ipcMain.handle("cv:generate", async (_event, payload) => {
   if (currentChild) {
     return { ok: false, error: "Ya hay una generación en curso." };
@@ -817,17 +843,7 @@ ipcMain.handle("cv:generate", async (_event, payload) => {
   const company = optionalString(payload?.company, 160);
   const companyUrl = optionalString(payload?.companyUrl, 500);
   const lang = optionalString(payload?.lang, 2);
-  const schema = optionalString(payload?.schema, 32);
-  const sections = Array.isArray(payload?.sections)
-    ? payload.sections
-        .filter((item) => typeof item === "string")
-        .map((item) => item.trim().toLowerCase())
-        .filter((item) => /^[a-z_]+$/.test(item))
-    : [];
-  const includeTechLinks =
-    typeof payload?.includeTechLinks === "boolean"
-      ? payload.includeTechLinks
-      : null;
+  const { schema, sections, includeTechLinks } = parseRenderOptions(payload);
   const useJudge =
     typeof payload?.useJudge === "boolean" ? payload.useJudge : true;
   const autoRepair =
@@ -877,12 +893,7 @@ ipcMain.handle("cv:generate", async (_event, payload) => {
     [jobPath, resultPath],
     ({ code, stdout, stderr, finish }) => {
       if (code === 2 || !fs.existsSync(pdfPath)) {
-        try {
-          fs.rmSync(pdfPath, { force: true });
-          fs.rmSync(sidecarJsonPath, { force: true });
-        } catch {
-          /* noop */
-        }
+        removeFilesQuietly([pdfPath, sidecarJsonPath]);
         finish({
           ok: false,
           code,
@@ -905,12 +916,7 @@ ipcMain.handle("cv:generate", async (_event, payload) => {
       try {
         pdfBase64 = fs.readFileSync(pdfPath).toString("base64");
       } catch (error) {
-        try {
-          fs.rmSync(pdfPath, { force: true });
-          fs.rmSync(sidecarJsonPath, { force: true });
-        } catch {
-          /* noop */
-        }
+        removeFilesQuietly([pdfPath, sidecarJsonPath]);
         finish({
           ok: false,
           code,
@@ -934,12 +940,195 @@ ipcMain.handle("cv:generate", async (_event, payload) => {
   );
 
   if (outcome?.canceled) {
-    try {
-      fs.rmSync(pdfPath, { force: true });
-      fs.rmSync(sidecarJsonPath, { force: true });
-    } catch {
-      /* noop */
+    removeFilesQuietly([pdfPath, sidecarJsonPath]);
+    return { ok: false, canceled: true };
+  }
+  return outcome;
+});
+
+ipcMain.handle("cv:rerender", async (_event, payload) => {
+  if (currentChild) {
+    return { ok: false, error: "Ya hay una operación en curso." };
+  }
+
+  const cvData = payload?.cv;
+  if (
+    typeof cvData !== "object" ||
+    cvData === null ||
+    Array.isArray(cvData)
+  ) {
+    return { ok: false, error: "El contenido del CV editado no es válido." };
+  }
+
+  let serializedCv;
+  try {
+    serializedCv = JSON.stringify(cvData);
+  } catch {
+    return { ok: false, error: "No se pudo serializar el CV editado." };
+  }
+  if (serializedCv.length > 500_000) {
+    return {
+      ok: false,
+      error: "El contenido del CV editado supera el límite permitido.",
+    };
+  }
+
+  const validated = await validateJobAndProfile(payload);
+  if (!validated.ok) {
+    return { ok: false, error: validated.error };
+  }
+
+  const { jobText, profile } = validated;
+  const { schema, sections, includeTechLinks } = parseRenderOptions(payload);
+
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\..+/, "");
+  const uuid8 = crypto.randomUUID().slice(0, 8);
+
+  const cvPath = path.join(
+    os.tmpdir(),
+    `cv-atelier-cv-${stamp}-${crypto.randomUUID()}.json`,
+  );
+  const jobPath = path.join(
+    os.tmpdir(),
+    `cv-atelier-job-${stamp}-${crypto.randomUUID()}.txt`,
+  );
+  const resultPath = path.join(
+    os.tmpdir(),
+    `cv-atelier-result-${stamp}-${crypto.randomUUID()}.json`,
+  );
+  const pdfPath = path.join(
+    os.tmpdir(),
+    `cv-atelier-preview-${stamp}-${uuid8}.pdf`,
+  );
+  const sidecarJsonPath = pdfPath.replace(/\.pdf$/i, ".json");
+
+  const tempFilesToDelete = [cvPath, jobPath, resultPath];
+  let companyPath = null;
+  let baseResultPath = null;
+
+  try {
+    fs.writeFileSync(cvPath, serializedCv, "utf8");
+    fs.writeFileSync(jobPath, jobText, "utf8");
+
+    if (
+      payload?.company &&
+      typeof payload.company === "object" &&
+      !Array.isArray(payload.company)
+    ) {
+      companyPath = path.join(
+        os.tmpdir(),
+        `cv-atelier-company-${stamp}-${crypto.randomUUID()}.json`,
+      );
+      fs.writeFileSync(companyPath, JSON.stringify(payload.company), "utf8");
+      tempFilesToDelete.push(companyPath);
     }
+
+    if (
+      payload?.baseResult &&
+      typeof payload.baseResult === "object" &&
+      !Array.isArray(payload.baseResult)
+    ) {
+      baseResultPath = path.join(
+        os.tmpdir(),
+        `cv-atelier-base-result-${stamp}-${crypto.randomUUID()}.json`,
+      );
+      fs.writeFileSync(
+        baseResultPath,
+        JSON.stringify(payload.baseResult),
+        "utf8",
+      );
+      tempFilesToDelete.push(baseResultPath);
+    }
+  } catch (error) {
+    removeFilesQuietly(tempFilesToDelete);
+    return {
+      ok: false,
+      error: `No se pudieron preparar los archivos temporales: ${error.message}`,
+    };
+  }
+
+  const args = [
+    "-m",
+    "src.main",
+    "rerender",
+    "--cv",
+    cvPath,
+    "--job",
+    jobPath,
+    "--out",
+    pdfPath,
+    "--keep-json",
+    "--progress",
+    "--result-json",
+    resultPath,
+  ];
+  if (profile) args.push("--profile", profile);
+  if (schema === "it" || schema === "general") args.push("--schema", schema);
+  if (sections.length > 0) args.push("--sections", sections.join(","));
+  if (includeTechLinks === true) args.push("--tech-links");
+  if (includeTechLinks === false) args.push("--no-tech-links");
+  if (companyPath) args.push("--company-json", companyPath);
+  if (baseResultPath) args.push("--base-result", baseResultPath);
+
+  const outcome = await spawnPythonCli(
+    args,
+    tempFilesToDelete,
+    ({ code, stdout, stderr, finish }) => {
+      if (code === 2 || !fs.existsSync(pdfPath)) {
+        removeFilesQuietly([pdfPath, sidecarJsonPath]);
+        finish({
+          ok: false,
+          code,
+          error:
+            stderr ||
+            stdout.trim() ||
+            "No se pudo recompilar el CV editado.",
+        });
+        return;
+      }
+
+      let result = null;
+      try {
+        result = JSON.parse(fs.readFileSync(resultPath, "utf8"));
+      } catch {
+        result = null;
+      }
+
+      let pdfBase64;
+      try {
+        pdfBase64 = fs.readFileSync(pdfPath).toString("base64");
+      } catch (error) {
+        removeFilesQuietly([pdfPath, sidecarJsonPath]);
+        finish({
+          ok: false,
+          code,
+          error: `El PDF recompilado no se pudo leer: ${error.message}`,
+        });
+        return;
+      }
+
+      cleanupPendingPreview();
+      pendingPdfPath = pdfPath;
+      pendingJsonPath = fs.existsSync(sidecarJsonPath) ? sidecarJsonPath : null;
+      savedPdfPath = null;
+
+      finish({
+        ok: true,
+        code,
+        pdfBase64,
+        fileName: `cv-${stamp}.pdf`,
+        result,
+        stdout,
+        stderr,
+      });
+    },
+  );
+
+  if (outcome?.canceled) {
+    removeFilesQuietly([pdfPath, sidecarJsonPath]);
     return { ok: false, canceled: true };
   }
   return outcome;
