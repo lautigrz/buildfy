@@ -20,6 +20,7 @@ from src.pipeline.cache import StageCache
 from src.pipeline.job_analyzer import JobAnalysis
 from src.pipeline.matcher import MatchReport
 from src.pipeline.models import StageMetrics, StageModelConfig, _StrictModel, resolve_stage_model
+from src.privacy import redact_profile_json_for_llm
 from src.profile_normalizer import (
     NormalizedProfile,
     SourceItem,
@@ -368,7 +369,7 @@ def build_generator_user_prompt(
         "Generá el CV adaptado y trazable para el puesto.\n\n"
         f"{schema_block}"
         "<perfil>\n"
-        f"{normalized.profile.model_dump_json(indent=2)}\n"
+        f"{redact_profile_json_for_llm(normalized.profile)}\n"
         "</perfil>\n\n"
         "<job_analysis>\n"
         f"{job_analysis.model_dump_json(indent=2)}\n"

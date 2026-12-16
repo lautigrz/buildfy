@@ -39,6 +39,8 @@ import type {
   ProgressEvent,
   SampleJob,
   SchemaSuggestion,
+  StageRoutingConfig,
+  StageRoutingPreset,
   TailoredCvData,
 } from "@/types/cv-agent";
 import type {
@@ -257,6 +259,13 @@ export default function App() {
   const [profileId, setProfileId] = useState<string | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
+  const [stageRouting, setStageRouting] = useState<StageRoutingConfig>({
+    preset: "all_external",
+    analysisProvider: null,
+    analysisModel: null,
+    judgeProvider: null,
+    judgeModel: null,
+  });
   const [preAnalysis, setPreAnalysis] = useState<PreAnalysisResult | null>(null);
   const [preAnalysisSnapshot, setPreAnalysisSnapshot] = useState<{
     jobText: string;
@@ -311,6 +320,24 @@ export default function App() {
             : data.provider ?? null,
         );
         setSelectedModel((current) => current ?? data.model ?? null);
+
+        const available = data.available ?? [];
+        if (available.length === 1 && available[0] === "ollama") {
+          const firstOllamaModel =
+            data.models?.ollama?.[0] ?? data.model ?? "qwen3:4b";
+          setStageRouting((current) =>
+            current.preset === "all_external"
+              ? {
+                  preset: "all_local",
+                  analysisProvider: "ollama",
+                  analysisModel: firstOllamaModel,
+                  judgeProvider: null,
+                  judgeModel: null,
+                }
+              : current,
+          );
+          setUseJudge(false);
+        }
       }
     } catch (reason) {
       setConfig({
@@ -333,8 +360,89 @@ export default function App() {
         options[0] ??
           (config?.provider === next ? (config.model ?? null) : null),
       );
+      setStageRouting((current) => {
+        if (next === "ollama" && current.preset === "all_external") {
+          return {
+            ...current,
+            preset:
+              current.analysisProvider === "ollama" ? "all_local" : "custom",
+          };
+        }
+        if (next === "ollama" && current.preset === "hybrid_local_analysis") {
+          return {
+            ...current,
+            preset: "custom",
+          };
+        }
+        if (next !== "ollama" && current.preset === "all_local") {
+          return {
+            ...current,
+            preset: "custom",
+          };
+        }
+        return current;
+      });
     },
     [config],
+  );
+
+  const handlePresetChange = useCallback(
+    (preset: StageRoutingPreset) => {
+      const available = config?.available ?? [];
+      const externalProviders = available.filter((p) => p !== "ollama");
+      const firstOllamaModel = config?.models?.ollama?.[0] ?? "qwen3:4b";
+      const firstExternal = externalProviders[0] ?? null;
+
+      if (preset === "all_external") {
+        if (selectedProvider === "ollama" && firstExternal) {
+          setSelectedProvider(firstExternal);
+          setSelectedModel(config?.models?.[firstExternal]?.[0] ?? null);
+        }
+        setStageRouting({
+          preset: "all_external",
+          analysisProvider: null,
+          analysisModel: null,
+          judgeProvider: null,
+          judgeModel: null,
+        });
+        return;
+      }
+
+      if (preset === "hybrid_local_analysis") {
+        if (selectedProvider === "ollama" && firstExternal) {
+          setSelectedProvider(firstExternal);
+          setSelectedModel(config?.models?.[firstExternal]?.[0] ?? null);
+        }
+        setStageRouting({
+          preset: "hybrid_local_analysis",
+          analysisProvider: "ollama",
+          analysisModel: firstOllamaModel,
+          judgeProvider: null,
+          judgeModel: null,
+        });
+        return;
+      }
+
+      if (preset === "all_local") {
+        setSelectedProvider("ollama");
+        setSelectedModel(firstOllamaModel);
+        setStageRouting({
+          preset: "all_local",
+          analysisProvider: "ollama",
+          analysisModel: firstOllamaModel,
+          judgeProvider: null,
+          judgeModel: null,
+        });
+        setUseJudge(false);
+        return;
+      }
+
+      setStageRouting((current) => ({
+        ...current,
+        preset: "custom",
+      }));
+    },
+    [config, selectedProvider],
   );
 
   const loadProfiles = useCallback(async () => {
@@ -540,6 +648,8 @@ export default function App() {
         jobText: job,
         provider: selectedProvider ?? undefined,
         model: selectedModel?.trim() || undefined,
+        analysisProvider: stageRouting.analysisProvider ?? undefined,
+        analysisModel: stageRouting.analysisModel?.trim() || undefined,
         profile: profileId ?? undefined,
       });
 
@@ -588,7 +698,15 @@ export default function App() {
       setError(message);
       toast.error(message);
     }
-  }, [jobText, profileId, selectedModel, selectedProvider, status]);
+  }, [
+    jobText,
+    profileId,
+    selectedModel,
+    selectedProvider,
+    stageRouting.analysisModel,
+    stageRouting.analysisProvider,
+    status,
+  ]);
 
   const generate = useCallback(async () => {
     if (status === "generating" || status === "analyzing") return;
@@ -641,6 +759,10 @@ export default function App() {
         jobText: requestJobText,
         provider: selectedProvider ?? undefined,
         model: selectedModel?.trim() || undefined,
+        analysisProvider: stageRouting.analysisProvider ?? undefined,
+        analysisModel: stageRouting.analysisModel?.trim() || undefined,
+        judgeProvider: stageRouting.judgeProvider ?? undefined,
+        judgeModel: stageRouting.judgeModel?.trim() || undefined,
         profile: requestProfileId ?? undefined,
         company: companyName.trim() || undefined,
         companyUrl: companyUrl.trim() || undefined,
@@ -730,6 +852,7 @@ export default function App() {
     selectedModel,
     selectedProvider,
     selectedSections,
+    stageRouting,
     status,
     useJudge,
   ]);
@@ -1072,8 +1195,11 @@ export default function App() {
           configLoading={configLoading}
           provider={selectedProvider}
           model={selectedModel}
+          stageRouting={stageRouting}
           onProviderChange={selectProvider}
           onModelChange={setSelectedModel}
+          onPresetChange={handlePresetChange}
+          onStageRoutingChange={setStageRouting}
           onRefreshConfig={refreshConfig}
         />
 

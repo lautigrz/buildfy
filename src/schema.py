@@ -294,18 +294,21 @@ class TailoredExperience(_StrictModel):
     end: str | None = None
     location: str | None = None
     source_experience_id: str | None = None
-    bullets: list[str | TailoredBullet]
+    bullets: list[str | TailoredBullet] = Field(
+        min_length=MIN_EXPERIENCE_BULLETS,
+        max_length=MAX_EXPERIENCE_BULLETS,
+    )
 
     @field_validator("source_experience_id")
     @classmethod
     def _check_source_experience_id(cls, value: str | None) -> str | None:
         return _clean_optional_id(value)
 
-    @field_validator("bullets")
+    @field_validator("bullets", mode="before")
     @classmethod
-    def _check_bullets(
-        cls, value: list[str | TailoredBullet]
-    ) -> list[str | TailoredBullet]:
+    def _check_bullets(cls, value: Any) -> Any:
+        if not isinstance(value, list):
+            return value
         cleaned = _clean_bullets(value)
         if not MIN_EXPERIENCE_BULLETS <= len(cleaned) <= MAX_EXPERIENCE_BULLETS:
             raise ValueError(
@@ -325,18 +328,21 @@ class TailoredProject(_StrictModel):
     technologies: list[str] = Field(default_factory=list)
     link: str | None = None
     source_project_id: str | None = None
-    bullets: list[str | TailoredBullet]
+    bullets: list[str | TailoredBullet] = Field(
+        min_length=1,
+        max_length=MAX_PROJECT_BULLETS,
+    )
 
     @field_validator("source_project_id")
     @classmethod
     def _check_source_project_id(cls, value: str | None) -> str | None:
         return _clean_optional_id(value)
 
-    @field_validator("bullets")
+    @field_validator("bullets", mode="before")
     @classmethod
-    def _check_bullets(
-        cls, value: list[str | TailoredBullet]
-    ) -> list[str | TailoredBullet]:
+    def _check_bullets(cls, value: Any) -> Any:
+        if not isinstance(value, list):
+            return value
         cleaned = _clean_bullets(value)
         if not 1 <= len(cleaned) <= MAX_PROJECT_BULLETS:
             raise ValueError(
@@ -351,13 +357,19 @@ class TailoredProject(_StrictModel):
 
 class TailoredSkillGroup(_StrictModel):
     category: str
-    items: list[str]
+    items: list[str] = Field(min_length=1, max_length=MAX_SKILL_ITEMS)
     source_skill_ids: list[str] = Field(default_factory=list)
 
-    @field_validator("items")
+    @field_validator("items", mode="before")
     @classmethod
-    def _check_items(cls, value: list[str]) -> list[str]:
-        cleaned = [item.strip() for item in value if item.strip()]
+    def _check_items(cls, value: Any) -> Any:
+        if not isinstance(value, list):
+            return value
+        cleaned = [
+            item.strip() if isinstance(item, str) else item
+            for item in value
+            if not isinstance(item, str) or item.strip()
+        ]
         if not cleaned:
             raise ValueError("cada grupo de skills debe incluir al menos una skill")
         if len(cleaned) > MAX_SKILL_ITEMS:

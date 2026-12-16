@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from src.profiles import PROJECT_ROOT, ProfileStoreError, list_profiles
-from src.providers import provider_catalog
+from src.providers import detect_ollama_models, ollama_base_url, provider_catalog
 from src.render import typst_available
 from src.schema import Profile
 
@@ -78,11 +79,21 @@ def _check_providers() -> dict[str, Any]:
     catalog = provider_catalog()
     available = catalog.get("available") or []
     if available:
+        has_ollama = "ollama" in available
+        cloud = [name for name in available if name != "ollama"]
+        if cloud and has_ollama:
+            detail = (
+                f"Proveedores disponibles: {', '.join(cloud)} (API) y ollama (local)."
+            )
+        elif has_ollama:
+            detail = "Proveedor local disponible: ollama (sin API key externa)."
+        else:
+            detail = f"API keys configuradas para: {', '.join(available)}."
         return {
             "id": "providers",
             "label": "Proveedores LLM",
             "status": "ok",
-            "detail": f"API keys configuradas para: {', '.join(available)}.",
+            "detail": detail,
         }
     return {
         "id": "providers",
@@ -90,7 +101,36 @@ def _check_providers() -> dict[str, Any]:
         "status": "warning",
         "detail": (
             "No hay API keys configuradas (OPENAI_API_KEY, ANTHROPIC_API_KEY, "
-            "GEMINI_API_KEY, DEEPSEEK_API_KEY u OPENROUTER_API_KEY)."
+            "GEMINI_API_KEY, DEEPSEEK_API_KEY u OPENROUTER_API_KEY) ni Ollama activo."
+        ),
+    }
+
+
+def _check_ollama() -> dict[str, Any]:
+    url = ollama_base_url()
+    cpus = os.cpu_count() or 0
+    cpu_note = f"CPU: {cpus} núcleos" if cpus else "CPU: núcleos no detectados"
+    available, models, _ = detect_ollama_models()
+    if available:
+        if models:
+            preview = ", ".join(models[:4])
+            extra = f" (+{len(models) - 4} más)" if len(models) > 4 else ""
+            models_detail = f"{len(models)} modelo(s): {preview}{extra}"
+        else:
+            models_detail = "sin modelos descargados (corré `ollama pull qwen3:4b`)"
+        return {
+            "id": "ollama",
+            "label": "Ollama (IA local)",
+            "status": "ok",
+            "detail": f"Ollama activo en {url} ({models_detail}; {cpu_note}).",
+        }
+    return {
+        "id": "ollama",
+        "label": "Ollama (IA local)",
+        "status": "warning",
+        "detail": (
+            f"Ollama no detectado en {url} "
+            f"(opcional para modo local/híbrido; {cpu_note})."
         ),
     }
 
@@ -162,6 +202,7 @@ def run_doctor(root: Path | None = None) -> dict[str, Any]:
         _check_typst(),
         _check_pypdf(),
         _check_providers(),
+        _check_ollama(),
         _check_profiles(base_root),
         _check_template(base_root),
     ]

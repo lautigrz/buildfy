@@ -162,8 +162,8 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=PROVIDER_NAMES,
         default=None,
         help=(
-            "Proveedor del LLM: anthropic, gemini, openai, deepseek o "
-            "openrouter. "
+            "Proveedor del LLM: anthropic, gemini, openai, deepseek, "
+            "openrouter u ollama. "
             "Default: variable CV_PROVIDER o autodetección."
         ),
     )
@@ -173,6 +173,23 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "Modelo del LLM. Default: variable CV_MODEL o el modelo por defecto "
             "del proveedor."
+        ),
+    )
+    parser.add_argument(
+        "--analysis-provider",
+        choices=PROVIDER_NAMES,
+        default=None,
+        help=(
+            "Proveedor del LLM para análisis del puesto y matching "
+            "(default: CV_ANALYSIS_PROVIDER o --provider)."
+        ),
+    )
+    parser.add_argument(
+        "--analysis-model",
+        default=None,
+        help=(
+            "Modelo del LLM para análisis del puesto y matching "
+            "(default: CV_ANALYSIS_MODEL o --model)."
         ),
     )
     parser.add_argument(
@@ -1212,10 +1229,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         profile = _load_profile(resolve_profile(args.profile))
         job_description = _load_job(args.job)
         stage_cache = StageCache()
+        has_analysis_override = bool(
+            args.analysis_provider or os.environ.get("CV_ANALYSIS_PROVIDER")
+        )
+        analysis_provider = (
+            args.analysis_provider
+            or os.environ.get("CV_ANALYSIS_PROVIDER")
+            or args.provider
+        )
+        analysis_model = (
+            args.analysis_model
+            or os.environ.get("CV_ANALYSIS_MODEL")
+            or (args.model if not has_analysis_override else None)
+        )
         job_analysis = _run_job_analysis(
             job_description,
-            provider=args.provider,
-            model=args.model,
+            provider=analysis_provider,
+            model=analysis_model,
             progress=args.progress,
             cache=stage_cache,
             fatal=args.analyze_only,
@@ -1224,8 +1254,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             _run_profile_match(
                 job_analysis,
                 profile,
-                provider=args.provider,
-                model=args.model,
+                provider=analysis_provider,
+                model=analysis_model,
                 progress=args.progress,
                 cache=stage_cache,
                 fatal=args.analyze_only,
@@ -1309,7 +1339,35 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
 
-        audit_enabled = not (args.judge is False or args.audit is False)
+        has_judge_override = bool(
+            args.judge_provider or os.environ.get("CV_JUDGE_PROVIDER")
+        )
+        judge_provider = (
+            args.judge_provider
+            or os.environ.get("CV_JUDGE_PROVIDER")
+            or args.provider
+        )
+        judge_model = (
+            args.judge_model
+            or os.environ.get("CV_JUDGE_MODEL")
+            or (args.model if not has_judge_override else None)
+        )
+        effective_gen_provider = (
+            (args.provider or os.environ.get("CV_PROVIDER") or "").strip().casefold()
+        )
+        if not effective_gen_provider:
+            try:
+                effective_gen_provider, _ = resolve_provider(args.provider, args.model)
+            except ProviderError:
+                effective_gen_provider = ""
+
+        if args.judge is not None or args.audit is not None:
+            audit_enabled = not (args.judge is False or args.audit is False)
+        elif effective_gen_provider == "ollama" and not has_judge_override:
+            audit_enabled = False
+        else:
+            audit_enabled = True
+
         audit_report: AuditReport | None = None
         auto_repair_attempts = 0
         resolved_issues: list[AuditIssue] = []
@@ -1331,8 +1389,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 out_path=args.out,
                 job_description=job_description,
                 schema=schema,
-                provider=args.judge_provider or args.provider,
-                model=args.judge_model or args.model,
+                provider=judge_provider,
+                model=judge_model,
                 cache=stage_cache,
             )
             initial_audit = audit_report
@@ -1390,8 +1448,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     out_path=args.out,
                     job_description=job_description,
                     schema=schema,
-                    provider=args.judge_provider or args.provider,
-                    model=args.judge_model or args.model,
+                    provider=judge_provider,
+                    model=judge_model,
                     cache=stage_cache,
                 )
                 if audit_elapsed_ms is not None and re_elapsed_ms is not None:
@@ -1431,8 +1489,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 job_description,
                 ats_report=report,
                 schema=schema,
-                provider=args.judge_provider or args.provider,
-                model=args.judge_model or args.model,
+                provider=judge_provider,
+                model=judge_model,
+                personal=profile.personal,
             )
     except (TailorError, GeneratorError) as exc:
         formatted = _format_tailor_error(

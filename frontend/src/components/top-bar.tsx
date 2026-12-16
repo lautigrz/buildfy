@@ -2,15 +2,22 @@ import { FileCheck2 } from "lucide-react";
 
 import { DoctorDialog } from "@/components/doctor-dialog";
 import { ModelBadge } from "@/components/model-badge";
-import type { ConfigResponse } from "@/types/cv-agent";
+import type {
+  ConfigResponse,
+  StageRoutingConfig,
+  StageRoutingPreset,
+} from "@/types/cv-agent";
 
 interface TopBarProps {
   config: ConfigResponse | null;
   configLoading: boolean;
   provider: string | null;
   model: string | null;
+  stageRouting: StageRoutingConfig;
   onProviderChange: (provider: string) => void;
   onModelChange: (model: string) => void;
+  onPresetChange: (preset: StageRoutingPreset) => void;
+  onStageRoutingChange: (next: StageRoutingConfig) => void;
   onRefreshConfig: () => void;
 }
 
@@ -19,8 +26,11 @@ export function TopBar({
   configLoading,
   provider,
   model,
+  stageRouting,
   onProviderChange,
   onModelChange,
+  onPresetChange,
+  onStageRoutingChange,
   onRefreshConfig,
 }: TopBarProps) {
   return (
@@ -42,8 +52,11 @@ export function TopBar({
             loading={configLoading}
             provider={provider}
             model={model}
+            stageRouting={stageRouting}
             onProviderChange={onProviderChange}
             onModelChange={onModelChange}
+            onPresetChange={onPresetChange}
+            onStageRoutingChange={onStageRoutingChange}
             onRefresh={onRefreshConfig}
           />
         </div>

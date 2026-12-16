@@ -54,8 +54,10 @@ flowchart LR
 1. **Modelos y esquemas (`src/schema.py`, `src/cv_schemas.py`, `src/profiles.py`)**
    - `Profile` soporta categorías estándar de IT y **categorías dinámicas en `skills`** (ej. `reposicion_y_logistica`, `herramientas_administrativas`, `habilidades_blandas`), además de `personal.availability`, `references` y `default_schema`.
    - `cv_schemas.py` centraliza los presets (`it` y `general`), sus etiquetas en ES/EN, secciones por defecto y visibilidad de links técnicos y disponibilidad.
-2. **Proveedores LLM y generación (`src/providers.py`, `src/tailor.py`, `src/company.py`)**
-   - Soporta **Gemini**, **Anthropic**, **OpenAI** (y gateways compatibles), **DeepSeek** y **OpenRouter**.
+2. **Proveedores LLM, modo local (Ollama) y privacidad PII (`src/providers.py`, `src/privacy.py`, `src/tailor.py`, `src/company.py`)**
+   - Soporta **Gemini**, **Anthropic**, **OpenAI** (y gateways compatibles), **DeepSeek**, **OpenRouter** y **Ollama** local (sin API key, usando salida estructurada nativa por JSON Schema).
+   - **Router por etapas:** podés combinar un modelo local o económico para análisis/matching (`--analysis-provider`, `--analysis-model`) con otro proveedor para generación (`--provider`, `--model`) y otro para auditoría/juez (`--judge-provider`, `--judge-model`). Cuando el generador efectivo es `ollama` y no se pasa `--judge` ni `--judge-provider`, se omite automáticamente la auditoría/juez para no duplicar tiempos en CPU.
+   - **Privacidad PII hacia LLMs (`src/privacy.py`):** antes de enviar el perfil o el texto extraído del PDF a cualquier LLM, se reemplazan automáticamente nombre (`[CANDIDATO]`), email (`[EMAIL]`), teléfono (`[TELEFONO]`), links personales (`linkedin`, `github`, `portfolio`) y contactos de referencias (`[REFERENCIA]`, `[CONTACTO]`). Los datos reales se inyectan únicamente al renderizar el PDF final con Typst.
    - `tailor.py` construye prompts dinámicos según el esquema y las secciones habilitadas, valida con Pydantic v2 y ejecuta `validate_against_profile` para rechazar cualquier dato inventado, porcentaje no respaldado, estudio finalizado en presente o adjetivo de relleno. Si el modelo omite links de proyectos o certificaciones presentes en el perfil, los restaura automáticamente.
    - `company.py` (opcional) descarga el sitio oficial de la empresa indicada para orientar únicamente el ángulo del resumen, sin agregar hechos al candidato.
 3. **Renderizado a 1 página (`src/render.py`, `templates/cv.typ`)**
@@ -145,8 +147,12 @@ Creá un archivo `.env` en la raíz del proyecto (ignorado por git) o exportá l
 | `OPENAI_API_KEY` | API key de OpenAI o endpoint compatible (default: `gpt-4o-mini`). |
 | `DEEPSEEK_API_KEY` | API key de DeepSeek (default: `deepseek-flash`). |
 | `OPENROUTER_API_KEY` | API key de OpenRouter (default: `openai/gpt-4o-mini`). |
+| `OLLAMA_BASE_URL` | URL de Ollama local (default: `http://localhost:11434`, sin API key). |
+| `OLLAMA_NUM_CTX` | Ventana de contexto para Ollama (default: `8192`). |
+| `OLLAMA_THINK` | Habilita o deshabilita el modo thinking en Ollama (default: `false`). |
 | `CV_PROVIDER` / `CV_MODEL` | Proveedor y modelo por defecto para la CLI. |
-| `CV_JUDGE_PROVIDER` / `CV_JUDGE_MODEL` | Proveedor y modelo opcional para el Juez ATS (default: el mismo del generador). |
+| `CV_ANALYSIS_PROVIDER` / `CV_ANALYSIS_MODEL` | Proveedor y modelo opcional para análisis del puesto y matching (default: el mismo del generador). |
+| `CV_JUDGE_PROVIDER` / `CV_JUDGE_MODEL` | Proveedor y modelo opcional para auditoría y Juez ATS (default: el mismo del generador). |
 | `CV_OUTPUT_DIR` | Directorio donde se guardan los PDFs descargados desde la UI (default: `output`). |
 
 ---
@@ -197,7 +203,7 @@ python -m src.main --job jobs/general-alto-encaje.txt --out output/cv-custom.pdf
   --sections summary,experience,skills,education,languages --no-tech-links --no-judge
 ```
 
-Flags principales: `--job`, `--out`, `--profile`, `--schema {it,general}`, `--sections`, `--tech-links` / `--no-tech-links`, `--lang {es,en}`, `--company`, `--company-url`, `--provider`, `--model`, `--judge` / `--no-judge`, `--judge-provider`, `--judge-model`, `--keep-json`, `--progress`, `--result-json`.
+Flags principales: `--job`, `--out`, `--profile`, `--schema {it,general}`, `--sections`, `--tech-links` / `--no-tech-links`, `--lang {es,en}`, `--company`, `--company-url`, `--provider`, `--model`, `--analysis-provider`, `--analysis-model`, `--judge` / `--no-judge`, `--judge-provider`, `--judge-model`, `--keep-json`, `--progress`, `--result-json`.
 
 Códigos de salida: `0` = ATS técnico pass, `1` = PDF generado con observaciones ATS, `2` = error de pipeline.
 

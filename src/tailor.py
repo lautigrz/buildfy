@@ -16,6 +16,7 @@ from pydantic import Field, ValidationError
 
 from src.cv_schemas import SECTION_KEYS, ResolvedSchema, resolve_schema
 from src.pipeline.matcher import KeywordAnalysis, MatchReport
+from src.privacy import redact_profile_json_for_llm
 from src.profile_normalizer import NormalizedProfile, normalize_profile
 from src.providers import (
     DEFAULT_MODELS,
@@ -2535,7 +2536,7 @@ def build_user_prompt(
     return f"""Adaptá el CV para el puesto.
 
 {schema_block}<perfil>
-{profile.model_dump_json(indent=2)}
+{redact_profile_json_for_llm(profile)}
 </perfil>
 
 <descripcion_puesto>
