@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from src.ats import AtsReport
 from src.cv_schemas import ResolvedSchema, resolve_schema
+from src.privacy import redact_text_pii
 from src.providers import (
     DEFAULT_MODELS,
     LLMProvider,
@@ -27,6 +28,7 @@ from src.providers import (
     create_provider,
     resolve_provider,
 )
+from src.schema import Personal
 
 
 class _StrictModel(BaseModel):
@@ -315,6 +317,7 @@ def judge_cv(
     provider: str | None = None,
     model: str | None = None,
     client: LLMProvider | None = None,
+    personal: Personal | None = None,
 ) -> AtsJudgment:
     """Evalúa el PDF con un juez LLM independiente (deprecado: preferir `audit_cv`)."""
     if not pdf_text.strip():
@@ -345,8 +348,11 @@ def judge_cv(
             or DEFAULT_MODELS.get(provider_name, "test-model")
         )
 
+    safe_pdf_text = (
+        redact_text_pii(pdf_text, personal) if personal is not None else pdf_text
+    )
     user_prompt = build_judge_prompt(
-        pdf_text,
+        safe_pdf_text,
         job_description,
         ats_report=ats_report,
         schema=schema,

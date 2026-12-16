@@ -1,15 +1,23 @@
+import { useState } from "react";
 import {
   Check,
   ChevronDown,
   CircleAlert,
+  Cpu,
   Loader2,
   Minus,
   RefreshCw,
   Settings2,
+  ShieldCheck,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   Popover,
   PopoverContent,
@@ -17,7 +25,11 @@ import {
 } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
-import type { ConfigResponse } from "@/types/cv-agent";
+import type {
+  ConfigResponse,
+  StageRoutingConfig,
+  StageRoutingPreset,
+} from "@/types/cv-agent";
 
 const PROVIDERS = [
   "gemini",
@@ -25,15 +37,27 @@ const PROVIDERS = [
   "openai",
   "deepseek",
   "openrouter",
+  "ollama",
 ] as const;
+
+interface PresetOption {
+  id: StageRoutingPreset;
+  label: string;
+  description: string;
+  disabled: boolean;
+  disabledReason?: string;
+}
 
 interface ModelBadgeProps {
   config: ConfigResponse | null;
   loading: boolean;
   provider: string | null;
   model: string | null;
+  stageRouting: StageRoutingConfig;
   onProviderChange: (provider: string) => void;
   onModelChange: (model: string) => void;
+  onPresetChange: (preset: StageRoutingPreset) => void;
+  onStageRoutingChange: (next: StageRoutingConfig) => void;
   onRefresh: () => void;
 }
 
@@ -42,8 +66,11 @@ export function ModelBadge({
   loading,
   provider,
   model,
+  stageRouting,
   onProviderChange,
   onModelChange,
+  onPresetChange,
+  onStageRoutingChange,
   onRefresh,
 }: ModelBadgeProps) {
   const ok = Boolean(config?.ok);
@@ -56,6 +83,123 @@ export function ModelBadge({
   const displayModel = selectedModel || "Sin configurar";
   const displayProvider = selectedProvider || "—";
 
+  const externalProviders = available.filter((p) => p !== "ollama");
+  const hasExternal = externalProviders.length > 0;
+  const ollamaInfo = config?.local?.ollama;
+  const ollamaAvailable =
+    available.includes("ollama") || Boolean(ollamaInfo?.available);
+  const ollamaModelsCount =
+    ollamaInfo?.models?.length ?? config?.models?.ollama?.length ?? 0;
+
+  const analysisProvider = stageRouting.analysisProvider ?? "";
+  const analysisModel = stageRouting.analysisModel ?? "";
+  const analysisModelOptions = analysisProvider
+    ? (config?.models?.[analysisProvider] ?? [])
+    : [];
+
+  const judgeProvider = stageRouting.judgeProvider ?? "";
+  const judgeModel = stageRouting.judgeModel ?? "";
+  const judgeModelOptions = judgeProvider
+    ? (config?.models?.[judgeProvider] ?? [])
+    : [];
+
+  const [manualStageOpen, setManualStageOpen] = useState<boolean | null>(null);
+  const [lastPreset, setLastPreset] = useState<StageRoutingPreset>(
+    stageRouting.preset,
+  );
+
+  if (stageRouting.preset !== lastPreset) {
+    setLastPreset(stageRouting.preset);
+    if (
+      stageRouting.preset === "custom" ||
+      stageRouting.preset === "hybrid_local_analysis"
+    ) {
+      setManualStageOpen(true);
+    }
+  }
+
+  const stageConfigOpen =
+    manualStageOpen ??
+    (stageRouting.preset === "custom" ||
+      stageRouting.preset === "hybrid_local_analysis");
+
+  const routingTag =
+    stageRouting.preset === "hybrid_local_analysis"
+      ? "Híbrido"
+      : stageRouting.preset === "all_local" || selectedProvider === "ollama"
+        ? "Local"
+        : null;
+
+  const presets: PresetOption[] = [
+    {
+      id: "all_external",
+      label: "Todo externo",
+      description: "Usa un proveedor externo para todas las etapas.",
+      disabled: !hasExternal,
+      disabledReason: "Requiere al menos un proveedor externo configurado.",
+    },
+    {
+      id: "hybrid_local_analysis",
+      label: "Híbrido: Pre-análisis local → Generación externa",
+      description: "Pre-análisis con Ollama local y generación con modelo externo.",
+      disabled: !(ollamaAvailable && hasExternal),
+      disabledReason: !ollamaAvailable
+        ? "Requiere Ollama local activo."
+        : "Requiere al menos un proveedor externo configurado.",
+    },
+    {
+      id: "all_local",
+      label: "Todo local (Ollama)",
+      description: "Ejecuta análisis y generación en tu equipo (sin juez por defecto).",
+      disabled: !ollamaAvailable,
+      disabledReason: "Requiere Ollama local activo.",
+    },
+    {
+      id: "custom",
+      label: "Personalizado por etapa",
+      description: "Elegí proveedor y modelo específicos para cada etapa.",
+      disabled: false,
+    },
+  ];
+
+  const handleAnalysisProviderChange = (nextProvider: string) => {
+    if (!nextProvider) {
+      onStageRoutingChange({
+        ...stageRouting,
+        preset: "custom",
+        analysisProvider: null,
+        analysisModel: null,
+      });
+      return;
+    }
+    const firstModel = config?.models?.[nextProvider]?.[0] ?? null;
+    onStageRoutingChange({
+      ...stageRouting,
+      preset: "custom",
+      analysisProvider: nextProvider,
+      analysisModel: firstModel,
+    });
+  };
+
+  const handleJudgeProviderChange = (nextProvider: string) => {
+    if (!nextProvider) {
+      onStageRoutingChange({
+        ...stageRouting,
+        preset: "custom",
+        judgeProvider: null,
+        judgeModel: null,
+      });
+      return;
+    }
+    const firstModel = config?.models?.[nextProvider]?.[0] ?? null;
+    onStageRoutingChange({
+      ...stageRouting,
+      preset: "custom",
+      judgeProvider: nextProvider,
+      judgeModel: firstModel,
+    });
+  };
+
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -63,7 +207,7 @@ export function ModelBadge({
           type="button"
           aria-label="Elegir proveedor y modelo"
           className={cn(
-            "btn-press group flex h-8 min-w-0 max-w-[14rem] items-center gap-2 rounded-lg border border-border bg-background px-2.5 text-left sm:max-w-[22rem]",
+            "btn-press group flex h-8 min-w-0 max-w-[16rem] items-center gap-2 rounded-lg border border-border bg-background px-2.5 text-left sm:max-w-[24rem]",
             "hover:border-input hover:bg-muted/60",
           )}
         >
@@ -83,6 +227,18 @@ export function ModelBadge({
           <span className="min-w-0 truncate font-mono text-xs text-foreground">
             {loading ? "Detectando…" : displayModel}
           </span>
+          {!loading && ok && routingTag && (
+            <span
+              className={cn(
+                "shrink-0 rounded border px-1.5 py-0.5 text-[10px] leading-none font-medium",
+                routingTag === "Local"
+                  ? "border-success/30 bg-success/10 text-success"
+                  : "border-primary/25 bg-primary/10 text-primary",
+              )}
+            >
+              {routingTag}
+            </span>
+          )}
           <Settings2 className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />
         </button>
       </PopoverTrigger>
@@ -90,13 +246,28 @@ export function ModelBadge({
       <PopoverContent
         align="end"
         sideOffset={8}
-        className="w-[22rem] max-w-[calc(100vw-2rem)] rounded-lg border-border bg-popover p-0 shadow-lg"
+        className="w-[26rem] max-w-[calc(100vw-2rem)] max-h-[80vh] overflow-y-auto scroll-slim rounded-lg border-border bg-popover p-0 shadow-lg"
       >
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <div className="min-w-0">
-            <p className="text-xs font-medium text-muted-foreground">
-              Modelo activo
-            </p>
+            <div className="flex items-center gap-2">
+              <p className="text-xs font-medium text-muted-foreground">
+                Modelo activo
+              </p>
+              {!loading && ok && routingTag && (
+                <Badge
+                  variant="secondary"
+                  className={cn(
+                    "h-4 rounded px-1.5 text-[10px] font-medium",
+                    routingTag === "Local"
+                      ? "bg-success/15 text-success"
+                      : "bg-primary/10 text-primary",
+                  )}
+                >
+                  {routingTag}
+                </Badge>
+              )}
+            </div>
             <p className="mt-0.5 truncate font-mono text-xs font-medium text-foreground">
               {loading ? "Detectando…" : displayModel}
             </p>
@@ -119,57 +290,257 @@ export function ModelBadge({
           {ok ? (
             <>
               <div className="space-y-1.5">
-                <label
-                  htmlFor="provider-select"
-                  className="block text-xs font-medium text-foreground"
+                <p className="text-xs font-medium text-foreground">
+                  Estrategia por etapa
+                </p>
+                <div
+                  role="radiogroup"
+                  aria-label="Estrategia por etapa"
+                  className="grid gap-1.5"
                 >
-                  Proveedor
-                </label>
-                <div className="relative">
-                  <select
-                    id="provider-select"
-                    value={selectedProvider}
-                    onChange={(event) => onProviderChange(event.target.value)}
-                    disabled={loading || available.length === 0}
-                    className="h-9 w-full appearance-none rounded-lg border border-input bg-background pr-8 pl-3 text-xs text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
-                  >
-                    {available.map((name) => (
-                      <option key={name} value={name}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  {presets.map((option) => {
+                    const active = stageRouting.preset === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        disabled={loading || option.disabled}
+                        title={option.disabled ? option.disabledReason : undefined}
+                        onClick={() => onPresetChange(option.id)}
+                        className={cn(
+                          "flex w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15",
+                          active
+                            ? "border-primary/50 bg-primary/5"
+                            : "border-border bg-background hover:bg-muted/50",
+                          option.disabled &&
+                            "cursor-not-allowed opacity-55 hover:bg-background",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "mt-0.5 flex size-3.5 shrink-0 items-center justify-center rounded-full border",
+                            active
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-muted-foreground/40",
+                          )}
+                        >
+                          {active && <Check className="size-2.5" />}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-medium text-foreground">
+                            {option.label}
+                          </span>
+                          <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                            {option.disabled && option.disabledReason
+                              ? option.disabledReason
+                              : option.description}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="model-input"
-                  className="block text-xs font-medium text-foreground"
-                >
-                  Modelo
-                </label>
-                <input
-                  id="model-input"
-                  type="text"
-                  list="model-options"
-                  value={selectedModel}
-                  onChange={(event) => onModelChange(event.target.value)}
-                  disabled={loading || available.length === 0}
-                  placeholder={modelOptions[0] ?? "modelo"}
-                  spellCheck={false}
-                  className="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-xs text-foreground transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
-                />
-                <datalist id="model-options">
-                  {modelOptions.map((name) => (
-                    <option key={name} value={name} />
-                  ))}
-                </datalist>
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  Elegí una sugerencia o escribí el slug exacto del modelo.
+              <Separator />
+
+              <div className="space-y-3">
+                <p className="text-xs font-medium text-muted-foreground">
+                  Generación del CV
                 </p>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="provider-select"
+                    className="block text-xs font-medium text-foreground"
+                  >
+                    Proveedor
+                  </label>
+                  <div className="relative">
+                    <select
+                      id="provider-select"
+                      value={selectedProvider}
+                      onChange={(event) => onProviderChange(event.target.value)}
+                      disabled={loading || available.length === 0}
+                      className="h-9 w-full appearance-none rounded-lg border border-input bg-background pr-8 pl-3 text-xs text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
+                    >
+                      {available.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="model-input"
+                    className="block text-xs font-medium text-foreground"
+                  >
+                    Modelo
+                  </label>
+                  <input
+                    id="model-input"
+                    type="text"
+                    list="model-options"
+                    value={selectedModel}
+                    onChange={(event) => onModelChange(event.target.value)}
+                    disabled={loading || available.length === 0}
+                    placeholder={modelOptions[0] ?? "modelo"}
+                    spellCheck={false}
+                    className="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-xs text-foreground transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
+                  />
+                  <datalist id="model-options">
+                    {modelOptions.map((name) => (
+                      <option key={name} value={name} />
+                    ))}
+                  </datalist>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    Elegí una sugerencia o escribí el slug exacto del modelo.
+                  </p>
+                </div>
               </div>
+
+              <Collapsible
+                open={stageConfigOpen}
+                onOpenChange={setManualStageOpen}
+                className="rounded-lg border border-border bg-muted/25"
+              >
+                <CollapsibleTrigger asChild>
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between px-3 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/50"
+                  >
+                    <span>Configurar por etapa</span>
+                    <ChevronDown
+                      className={cn(
+                        "size-3.5 text-muted-foreground transition-transform",
+                        stageConfigOpen && "rotate-180",
+                      )}
+                    />
+                  </button>
+                </CollapsibleTrigger>
+
+                <CollapsibleContent className="space-y-3 border-t border-border px-3 py-3">
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-medium text-foreground">
+                      Análisis y matching
+                    </p>
+                    <div className="grid gap-2">
+                      <div className="relative">
+                        <select
+                          id="analysis-provider-select"
+                          aria-label="Proveedor para análisis y matching"
+                          value={analysisProvider}
+                          onChange={(event) =>
+                            handleAnalysisProviderChange(event.target.value)
+                          }
+                          disabled={loading || available.length === 0}
+                          className="h-8 w-full appearance-none rounded-md border border-input bg-background pr-7 pl-2.5 text-xs text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
+                        >
+                          <option value="">Igual que generación</option>
+                          {available.map((name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                      </div>
+
+                      <input
+                        id="analysis-model-input"
+                        aria-label="Modelo para análisis y matching"
+                        type="text"
+                        list="analysis-model-options"
+                        value={analysisModel}
+                        onChange={(event) =>
+                          onStageRoutingChange({
+                            ...stageRouting,
+                            preset: "custom",
+                            analysisModel: event.target.value,
+                          })
+                        }
+                        disabled={loading || !analysisProvider}
+                        placeholder={
+                          analysisProvider
+                            ? (analysisModelOptions[0] ?? "modelo")
+                            : "Igual que generación"
+                        }
+                        spellCheck={false}
+                        className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs text-foreground transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
+                      />
+                      <datalist id="analysis-model-options">
+                        {analysisModelOptions.map((name) => (
+                          <option key={name} value={name} />
+                        ))}
+                      </datalist>
+                    </div>
+                  </div>
+
+                  <Separator />
+
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-medium text-foreground">
+                      Auditoría y Juez ATS
+                    </p>
+                    <div className="grid gap-2">
+                      <div className="relative">
+                        <select
+                          id="judge-provider-select"
+                          aria-label="Proveedor para auditoría y juez ATS"
+                          value={judgeProvider}
+                          onChange={(event) =>
+                            handleJudgeProviderChange(event.target.value)
+                          }
+                          disabled={loading || available.length === 0}
+                          className="h-8 w-full appearance-none rounded-md border border-input bg-background pr-7 pl-2.5 text-xs text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
+                        >
+                          <option value="">Igual que generación</option>
+                          {available.map((name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                      </div>
+
+                      <input
+                        id="judge-model-input"
+                        aria-label="Modelo para auditoría y juez ATS"
+                        type="text"
+                        list="judge-model-options"
+                        value={judgeModel}
+                        onChange={(event) =>
+                          onStageRoutingChange({
+                            ...stageRouting,
+                            preset: "custom",
+                            judgeModel: event.target.value,
+                          })
+                        }
+                        disabled={loading || !judgeProvider}
+                        placeholder={
+                          judgeProvider
+                            ? (judgeModelOptions[0] ?? "modelo")
+                            : "Igual que generación"
+                        }
+                        spellCheck={false}
+                        className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs text-foreground transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
+                      />
+                      <datalist id="judge-model-options">
+                        {judgeModelOptions.map((name) => (
+                          <option key={name} value={name} />
+                        ))}
+                      </datalist>
+                    </div>
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
             </>
           ) : (
             <div className="flex gap-2.5 rounded-lg border border-destructive/25 bg-destructive-soft p-3 text-xs text-foreground">
@@ -212,6 +583,44 @@ export function ModelBadge({
                 );
               })}
             </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/25 px-2.5 py-2">
+            {ollamaInfo?.available ? (
+              <>
+                <div className="flex items-center gap-1.5">
+                  <Badge
+                    variant="secondary"
+                    className="gap-1 rounded-md bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success"
+                  >
+                    <Cpu className="size-3" />
+                    Ollama local
+                  </Badge>
+                </div>
+                <span className="text-[11px] text-muted-foreground">
+                  {ollamaModelsCount}{" "}
+                  {ollamaModelsCount === 1
+                    ? "modelo detectado"
+                    : "modelos detectados"}
+                </span>
+              </>
+            ) : (
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                Ollama local es opcional (
+                <span className="font-mono">
+                  {ollamaInfo?.base_url ?? "http://localhost:11434"}
+                </span>
+                ).
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-start gap-2 rounded-lg border border-border/80 bg-muted/20 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+            <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-success" />
+            <p>
+              Privacidad: tu email, teléfono y links personales no se envían a
+              modelos externos.
+            </p>
           </div>
 
           <p className="text-[11px] leading-relaxed text-muted-foreground">

@@ -635,7 +635,8 @@ def test_build_user_prompt_includes_profile_and_job(
 ) -> None:
     prompt = build_user_prompt(job_text, profile)
 
-    assert profile.personal.name in prompt
+    assert "[CANDIDATO]" in prompt
+    assert profile.personal.name not in prompt
     assert "Acme Fintech" in prompt
     assert "Detectá el idioma" in prompt
 

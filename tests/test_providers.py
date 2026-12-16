@@ -98,6 +98,7 @@ def test_provider_catalog_uses_configured_provider_and_model(
 
 def test_provider_catalog_without_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_env(monkeypatch)
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
 
     catalog = provider_catalog()
 
@@ -106,6 +107,14 @@ def test_provider_catalog_without_keys(monkeypatch: pytest.MonkeyPatch) -> None:
         "provider": None,
         "model": None,
         "models": {},
+        "local": {
+            "ollama": {
+                "available": False,
+                "base_url": "http://localhost:11434",
+                "models": [],
+                "error": None,
+            }
+        },
     }
 
 

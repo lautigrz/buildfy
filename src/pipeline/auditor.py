@@ -34,6 +34,7 @@ from src.pipeline.models import (
     _StrictModel,
     resolve_stage_model,
 )
+from src.privacy import redact_profile_json_for_llm, redact_text_pii
 from src.profile_normalizer import (
     NormalizedProfile,
     normalize_profile,
@@ -1643,7 +1644,7 @@ def build_auditor_user_prompt(
     sections: list[str] = [
         "Auditá el siguiente CV generado contra el perfil normalizado, los requisitos del puesto y los chequeos ATS.",
         f"<esquema>\nid: {active_schema.id}\nnombre: {active_schema.name}\nsecciones: {', '.join(active_schema.sections)}\n</esquema>",
-        f"<perfil_normalizado>\n{normalized.profile.model_dump_json(indent=2)}\n</perfil_normalizado>",
+        f"<perfil_normalizado>\n{redact_profile_json_for_llm(normalized.profile)}\n</perfil_normalizado>",
         f"<cv_generado>\n{cv.model_dump_json(indent=2)}\n</cv_generado>",
         f"<trazabilidad>\n{traceability.model_dump_json(indent=2)}\n</trazabilidad>",
     ]
@@ -1661,8 +1662,9 @@ def build_auditor_user_prompt(
         )
     sections.append("<chequeos_ats>\n" + "\n".join(ats_lines) + "\n</chequeos_ats>")
     if pdf_text and pdf_text.strip():
+        redacted_pdf = redact_text_pii(pdf_text.strip(), normalized.profile.personal)
         sections.append(
-            f"<texto_pdf_extraido>\n{pdf_text.strip()}\n</texto_pdf_extraido>"
+            f"<texto_pdf_extraido>\n{redacted_pdf}\n</texto_pdf_extraido>"
         )
     sections.append(
         "<hallazgos_deterministicos>\n"

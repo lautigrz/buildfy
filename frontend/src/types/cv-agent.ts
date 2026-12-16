@@ -249,6 +249,8 @@ export interface AnalyzePayload {
   jobText: string;
   provider?: string;
   model?: string;
+  analysisProvider?: string;
+  analysisModel?: string;
   profile?: string;
 }
 
@@ -638,12 +640,36 @@ export interface DoctorReport {
   error?: string;
 }
 
+export interface LocalOllamaStatus {
+  available: boolean;
+  base_url: string;
+  models: string[];
+  error?: string | null;
+}
+
+export type StageRoutingPreset =
+  | "all_external"
+  | "hybrid_local_analysis"
+  | "all_local"
+  | "custom";
+
+export interface StageRoutingConfig {
+  preset: StageRoutingPreset;
+  analysisProvider: string | null;
+  analysisModel: string | null;
+  judgeProvider: string | null;
+  judgeModel: string | null;
+}
+
 export interface ConfigResponse {
   ok: boolean;
   provider?: string;
   model?: string;
   available?: string[];
   models?: Record<string, string[]>;
+  local?: {
+    ollama?: LocalOllamaStatus;
+  };
   error?: string;
 }
 
@@ -727,6 +753,10 @@ export interface CvAgentApi {
     jobText: string;
     provider?: string;
     model?: string;
+    analysisProvider?: string;
+    analysisModel?: string;
+    judgeProvider?: string;
+    judgeModel?: string;
     profile?: string;
     company?: string;
     companyUrl?: string;

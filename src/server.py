@@ -518,6 +518,10 @@ class CvAgentHandler(BaseHTTPRequestHandler):
                 cmd.extend(["--provider", str(body["provider"])])
             if body.get("model"):
                 cmd.extend(["--model", str(body["model"])])
+            if body.get("analysisProvider"):
+                cmd.extend(["--analysis-provider", str(body["analysisProvider"])])
+            if body.get("analysisModel"):
+                cmd.extend(["--analysis-model", str(body["analysisModel"])])
             if body.get("profile"):
                 cmd.extend(["--profile", str(body["profile"])])
 
@@ -595,6 +599,14 @@ class CvAgentHandler(BaseHTTPRequestHandler):
                 cmd.extend(["--provider", str(body["provider"])])
             if body.get("model"):
                 cmd.extend(["--model", str(body["model"])])
+            if body.get("analysisProvider"):
+                cmd.extend(["--analysis-provider", str(body["analysisProvider"])])
+            if body.get("analysisModel"):
+                cmd.extend(["--analysis-model", str(body["analysisModel"])])
+            if body.get("judgeProvider"):
+                cmd.extend(["--judge-provider", str(body["judgeProvider"])])
+            if body.get("judgeModel"):
+                cmd.extend(["--judge-model", str(body["judgeModel"])])
             if body.get("company"):
                 cmd.extend(["--company", str(body["company"])])
             if body.get("companyUrl"):
