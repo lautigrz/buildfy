@@ -5,6 +5,8 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
+  Loader2,
+  PencilLine,
   ScanSearch,
 } from "lucide-react";
 
@@ -27,6 +29,10 @@ interface ProofPanelProps {
   onDownloadNameChange: (value: string) => void;
   isGenerating: boolean;
   isAnalyzing?: boolean;
+  isRerendering?: boolean;
+  canEdit?: boolean;
+  isEditing?: boolean;
+  onEdit?: () => void;
   hasPreAnalysis?: boolean;
   onShowPreAnalysis?: () => void;
   result: CvResult | null;
@@ -42,6 +48,10 @@ export function ProofPanel({
   onDownloadNameChange,
   isGenerating,
   isAnalyzing = false,
+  isRerendering = false,
+  canEdit = false,
+  isEditing = false,
+  onEdit,
   hasPreAnalysis = false,
   onShowPreAnalysis,
   result,
@@ -106,6 +116,22 @@ export function ProofPanel({
         </div>
 
         <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:flex-nowrap">
+          {onEdit && (
+            <Button
+              type="button"
+              variant={isEditing ? "secondary" : "outline"}
+              size="sm"
+              disabled={!canEdit || isGenerating || isAnalyzing || isRerendering}
+              className={cn(
+                "btn-press h-8 shrink-0 gap-1.5 rounded-lg px-2.5 text-xs",
+                isEditing && "border-primary/40 bg-secondary font-medium",
+              )}
+              onClick={onEdit}
+            >
+              <PencilLine className="size-3.5" />
+              Editar CV
+            </Button>
+          )}
           {hasPreAnalysis && onShowPreAnalysis && (
             <Button
               type="button"
@@ -192,6 +218,16 @@ export function ProofPanel({
       </div>
 
       <div className="proof-grid relative min-h-0 flex-1 overflow-hidden">
+        {isRerendering && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none absolute top-3 right-3 z-20 inline-flex items-center gap-1.5 rounded-lg border border-border bg-card/95 px-2.5 py-1.5 text-xs font-medium text-foreground shadow-sm backdrop-blur-xs"
+          >
+            <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
+            <span>Recompilando…</span>
+          </div>
+        )}
         {pdfBytes && fileName ? (
           <div className="animate-enter h-full w-full">
             <PdfViewer

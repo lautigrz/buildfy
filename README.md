@@ -224,6 +224,17 @@ python -m src.main profile-upgrade data/profile.json --check
 
 Si no pasás `--out`, `--in-place` ni `--check`, imprime el JSON v2 por `stdout` y el resumen en `stderr`.
 
+### 5. Editar el CV generado
+
+Podés ajustar manualmente el JSON del `TailoredCV` generado (por ejemplo el resumen, bullets o habilidades) y recompilar el PDF y el chequeo ATS técnico sin volver a llamar al LLM:
+
+```powershell
+python -m src.main rerender --cv output/cv-editado.json --job jobs/it-alto-encaje.txt `
+  --out output/cv.pdf --base-result output/result.json --result-json output/rerender-result.json
+```
+
+El subcomando `rerender` valida la estructura básica, recopila avisos no bloqueantes respecto al perfil original, reajusta el PDF a una página A4 con Typst y actualiza el score técnico ATS.
+
 ---
 
 ## Tests y verificaciones

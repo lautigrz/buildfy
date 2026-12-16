@@ -11,6 +11,7 @@ import type {
   ProfileDetailResponse,
   ProfilesResponse,
   ProgressEvent,
+  RerenderPayload,
   SamplesResponse,
   SavePdfOptions,
   SavePdfResponse,
@@ -231,6 +232,19 @@ export const browserCvAgentApi: CvAgentApi = {
       "/api/generate",
       payload,
       "Error al generar el CV.",
+    );
+    if (resolved.ok && resolved.pdfBase64) {
+      lastPdfBase64 = resolved.pdfBase64;
+      lastFileName = resolved.fileName ?? "cv.pdf";
+    }
+    return resolved;
+  },
+
+  async rerender(payload: RerenderPayload): Promise<GenerateResponse> {
+    const resolved = await postSseAction<GenerateResponse>(
+      "/api/rerender",
+      payload,
+      "Error al recompilar el CV.",
     );
     if (resolved.ok && resolved.pdfBase64) {
       lastPdfBase64 = resolved.pdfBase64;

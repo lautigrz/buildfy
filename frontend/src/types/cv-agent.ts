@@ -320,6 +320,90 @@ export interface AuditReport {
   caps_applied?: string[];
 }
 
+export interface TailoredBulletData {
+  text: string;
+  source_ids: string[];
+  keywords_used: string[];
+}
+
+export type CvBullet = string | TailoredBulletData;
+
+export interface TailoredExperienceData {
+  company: string;
+  title: string;
+  start: string;
+  end?: string | null;
+  location?: string | null;
+  source_experience_id?: string | null;
+  bullets: CvBullet[];
+}
+
+export interface TailoredProjectData {
+  name: string;
+  description?: string | null;
+  technologies: string[];
+  link?: string | null;
+  source_project_id?: string | null;
+  bullets: CvBullet[];
+}
+
+export interface TailoredSkillGroupData {
+  category: string;
+  items: string[];
+  source_skill_ids: string[];
+}
+
+export interface TailoredEducationData {
+  institution: string;
+  degree: string;
+  dates?: string | null;
+  location?: string | null;
+  details?: string | null;
+}
+
+export interface TailoredCertificationData {
+  name: string;
+  issuer?: string | null;
+  date?: string | null;
+  link?: string | null;
+}
+
+export interface TailoredLanguageData {
+  name: string;
+  level: string;
+}
+
+export interface TailoredReferenceData {
+  name: string;
+  role?: string | null;
+  company?: string | null;
+  contact?: string | null;
+}
+
+export interface TailoredCvData {
+  lang: CvLanguage;
+  summary: string;
+  summary_source_ids: string[];
+  experience: TailoredExperienceData[];
+  projects: TailoredProjectData[];
+  skills: TailoredSkillGroupData[];
+  education: TailoredEducationData[];
+  certifications: TailoredCertificationData[];
+  languages: TailoredLanguageData[];
+  references: TailoredReferenceData[];
+  ats_keywords_matched: string[];
+  gaps: string[];
+}
+
+export interface ManualEditInfo {
+  edited: boolean;
+  warnings: string[];
+  adjustments: string[];
+  trimmed: boolean;
+  page_count: number;
+  llm_called: boolean;
+}
+
 export interface CvResult {
   pdf_path: string;
   json_path: string | null;
@@ -344,6 +428,8 @@ export interface CvResult {
   judge?: AtsJudgment | null;
   score_components?: ScoreComponent[];
   checks: AtsCheck[];
+  cv?: TailoredCvData | null;
+  manual_edit?: ManualEditInfo | null;
 }
 
 export interface ProfileSummary {
@@ -613,6 +699,17 @@ export interface SavePdfResponse {
   error?: string;
 }
 
+export interface RerenderPayload {
+  cv: TailoredCvData;
+  jobText: string;
+  profile?: string;
+  schema?: CvSchemaId;
+  sections?: CvSectionKey[];
+  includeTechLinks?: boolean;
+  company?: CompanyInfo | null;
+  baseResult?: Pick<CvResult, "job_analysis" | "match_report" | "cv">;
+}
+
 export interface CvAgentApi {
   getConfig: () => Promise<ConfigResponse>;
   listProfiles: () => Promise<ProfilesResponse>;
@@ -640,6 +737,7 @@ export interface CvAgentApi {
     useJudge?: boolean;
     autoRepair?: boolean;
   }) => Promise<GenerateResponse>;
+  rerender?: (payload: RerenderPayload) => Promise<GenerateResponse>;
   cancel: () => Promise<{ ok: boolean }>;
   listSamples?: () => Promise<SamplesResponse>;
   loadSample: (sampleId?: string) => Promise<string>;

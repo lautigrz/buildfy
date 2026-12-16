@@ -48,6 +48,12 @@ from src.pipeline.matcher import MatchReport, match_profile_to_job
 from src.profiles import ProfileStoreError, resolve_profile
 from src.providers import DEFAULT_MODELS, PROVIDER_NAMES, ProviderError, resolve_provider
 from src.render import RenderError, render_cv_single_page
+from src.rerender import (
+    RerenderError,
+    collect_profile_warnings,
+    new_warnings,
+    parse_edited_cv,
+)
 from src.schema import CompanyBrief, Profile, TailoredCV, TraceabilityReport
 from src.tailor import TailorError, filter_keywords_to_cv, tailor_cv
 
@@ -743,6 +749,7 @@ def _write_result(
     auto_repaired: bool = False,
     auto_repair_attempts: int = 0,
     resolved_issues: Sequence[AuditIssue] = (),
+    manual_edit: dict[str, Any] | None = None,
 ) -> None:
     primary_score = (
         judgment.score
@@ -757,6 +764,8 @@ def _write_result(
         "json_path": str(json_path.resolve()) if json_path is not None else None,
         "candidate_name": profile.personal.name,
         "lang": cv.lang,
+        "cv": cv.model_dump(mode="json"),
+        "manual_edit": manual_edit,
         "schema": schema.to_result_dict() if schema is not None else None,
         "company": company.model_dump() if company is not None else None,
         "job_analysis": (
@@ -897,6 +906,278 @@ def _run_doctor_command(argv: Sequence[str]) -> int:
     return _execute_doctor(args.result_json)
 
 
+def _build_rerender_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="buildfy rerender",
+        description="Recompila un CV editado manualmente en PDF sin volver a llamar al LLM.",
+    )
+    parser.add_argument(
+        "--cv",
+        required=True,
+        type=Path,
+        help="Archivo JSON con el TailoredCV editado.",
+    )
+    parser.add_argument(
+        "--job",
+        required=True,
+        type=Path,
+        help="Archivo .txt con la descripción del puesto.",
+    )
+    parser.add_argument(
+        "--out",
+        required=True,
+        type=Path,
+        help="Ruta del PDF de salida.",
+    )
+    parser.add_argument(
+        "--profile",
+        default=None,
+        help=(
+            "Perfil JSON de origen: ruta o id (default: data/profile.json; si "
+            "no existe, el primer perfil de data/profiles)."
+        ),
+    )
+    parser.add_argument(
+        "--template",
+        type=Path,
+        default=DEFAULT_TEMPLATE,
+        help=f"Plantilla Typst (default: {DEFAULT_TEMPLATE}).",
+    )
+    parser.add_argument(
+        "--schema",
+        choices=SCHEMA_IDS,
+        default=DEFAULT_SCHEMA_ID,
+        help=(
+            f"Esquema de CV a utilizar: {', '.join(SCHEMA_IDS)} "
+            f"(default: {DEFAULT_SCHEMA_ID})."
+        ),
+    )
+    parser.add_argument(
+        "--sections",
+        default=None,
+        help=(
+            "Lista separada por comas de secciones a incluir "
+            "(ej: summary,experience,skills,education). Sobrescribe el preset."
+        ),
+    )
+    parser.add_argument(
+        "--tech-links",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Muestra u oculta links técnicos (GitHub/Portfolio) en el encabezado. "
+            "Por defecto usa el valor del esquema."
+        ),
+    )
+    parser.add_argument(
+        "--company-json",
+        type=Path,
+        default=None,
+        help="Archivo JSON opcional con el resumen investigado de la empresa.",
+    )
+    parser.add_argument(
+        "--base-result",
+        type=Path,
+        default=None,
+        help="Archivo JSON del resultado original para preservar análisis y baseline de avisos.",
+    )
+    parser.add_argument(
+        "--keep-json",
+        action="store_true",
+        help="Guarda el JSON intermedio junto al PDF.",
+    )
+    parser.add_argument(
+        "--progress",
+        action="store_true",
+        help="Emite eventos de progreso en stderr para integraciones.",
+    )
+    parser.add_argument(
+        "--result-json",
+        type=Path,
+        default=None,
+        help="Escribe un JSON con el resultado, keywords, gaps y checks ATS.",
+    )
+    return parser
+
+
+def _load_optional_json(path: Path | None) -> Any:
+    if path is None or not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+        return None
+
+
+def _run_rerender_command(argv: Sequence[str]) -> int:
+    parser = _build_rerender_parser()
+    args = parser.parse_args(list(argv))
+
+    try:
+        _emit_progress(args.progress, "loading", "Leyendo el CV editado")
+        profile = _load_profile(resolve_profile(args.profile))
+        job_description = _load_job(args.job)
+        schema = resolve_schema(
+            args.schema,
+            parse_sections_arg(args.sections),
+            include_tech_links=args.tech_links,
+        )
+
+        if not args.cv.is_file():
+            raise FileNotFoundError(f"No existe el archivo de CV editado: {args.cv}")
+        edited = json.loads(args.cv.read_text(encoding="utf-8"))
+
+        base = _load_optional_json(args.base_result)
+        raw_company = _load_optional_json(args.company_json)
+        company: CompanyBrief | None = None
+        if raw_company is not None:
+            try:
+                company = CompanyBrief.model_validate(raw_company)
+            except (ValidationError, ValueError, TypeError):
+                company = None
+
+        job_analysis: JobAnalysis | None = None
+        match_report: MatchReport | None = None
+        if isinstance(base, dict):
+            if base.get("job_analysis") is not None:
+                try:
+                    job_analysis = JobAnalysis.model_validate(base["job_analysis"])
+                except (ValidationError, ValueError, TypeError):
+                    job_analysis = None
+            if base.get("match_report") is not None:
+                try:
+                    match_report = MatchReport.model_validate(base["match_report"])
+                except (ValidationError, ValueError, TypeError):
+                    match_report = None
+
+        cv = parse_edited_cv(edited, schema)
+        warnings = collect_profile_warnings(
+            cv,
+            profile,
+            job_description,
+            schema=schema,
+            match_report=match_report,
+        )
+        if isinstance(base, dict) and base.get("cv") is not None:
+            try:
+                baseline = parse_edited_cv(base["cv"], schema)
+            except RerenderError:
+                baseline = None
+            if baseline is not None:
+                warnings = new_warnings(
+                    warnings,
+                    collect_profile_warnings(
+                        baseline,
+                        profile,
+                        job_description,
+                        schema=schema,
+                        match_report=match_report,
+                    ),
+                )
+
+        _emit_progress(
+            args.progress,
+            "rendering",
+            "Recompilando el PDF editado con Typst",
+            status="active",
+        )
+        fit = render_cv_single_page(
+            build_payload(profile, cv, schema=schema),
+            args.out,
+            args.template,
+        )
+        rendered_cv = TailoredCV.model_validate(
+            {
+                key: value
+                for key, value in fit.data.items()
+                if key not in {"personal", "layout", "schema"}
+            },
+            context={"enabled_sections": set(schema.sections)},
+        )
+        filter_keywords_to_cv(rendered_cv)
+        fit.data["ats_keywords_matched"] = rendered_cv.ats_keywords_matched
+        if not rendered_cv.ats_keywords_matched:
+            kw_warning = (
+                "Ninguna keyword del puesto sigue apareciendo textualmente en el CV editado."
+            )
+            if kw_warning not in warnings:
+                warnings.append(kw_warning)
+
+        json_path = _save_json(fit.data, args.out) if args.keep_json else None
+        feedback = build_feedback(
+            profile,
+            rendered_cv,
+            job_description,
+            company=company,
+            schema=schema,
+        )
+        traceability = _build_traceability(rendered_cv, profile)
+
+        _emit_progress(
+            args.progress,
+            "ats",
+            "Verificando el PDF editado",
+            status="active",
+        )
+        report = verify_ats(
+            args.out,
+            profile.personal,
+            rendered_cv,
+            profile=profile,
+            job_description=job_description,
+            schema=schema,
+        )
+
+        trims = [
+            adj for adj in fit.adjustments if not adj.startswith("compactar layout")
+        ]
+        manual_edit = {
+            "edited": True,
+            "warnings": warnings,
+            "adjustments": fit.adjustments,
+            "trimmed": bool(trims),
+            "page_count": fit.page_count,
+            "llm_called": False,
+        }
+    except (
+        RerenderError,
+        RenderError,
+        AtsError,
+        ProfileStoreError,
+        FileNotFoundError,
+        ValidationError,
+        json.JSONDecodeError,
+        OSError,
+        ValueError,
+    ) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.result_json is not None:
+        _write_result(
+            args.result_json,
+            args.out,
+            json_path,
+            profile,
+            rendered_cv,
+            report,
+            feedback,
+            company,
+            schema=schema,
+            judgment=None,
+            job_analysis=job_analysis,
+            match_report=match_report,
+            traceability=traceability,
+            audit_report=None,
+            manual_edit=manual_edit,
+        )
+    _emit_progress(args.progress, "done", "PDF editado recompilado y verificado")
+    _print_result(args.out, rendered_cv, report, json_path)
+    for w in warnings:
+        print(f"Aviso: {w}")
+    return 0 if report.passed else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args_list = list(sys.argv[1:] if argv is None else argv)
     if args_list and args_list[0] == "profile-upgrade":
@@ -909,6 +1190,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args_list and args_list[0] == "doctor":
         return _run_doctor_command(args_list[1:])
+
+    if args_list and args_list[0] == "rerender":
+        return _run_rerender_command(args_list[1:])
 
     parser = _build_parser()
     args = parser.parse_args(args_list)
