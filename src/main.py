@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import sys
@@ -729,6 +730,7 @@ def _run_audit_step(
     provider: str | None,
     model: str | None,
     cache: StageCache,
+    pdf_text: str | None = None,
 ) -> tuple[AuditReport, bool, int | None]:
     audit_result = audit_cv(
         rendered_cv,
@@ -737,7 +739,7 @@ def _run_audit_step(
         match_report=match_report,
         traceability=traceability,
         ats_report=report,
-        pdf_text=_safe_extract_text(out_path),
+        pdf_text=pdf_text if pdf_text is not None else _safe_extract_text(out_path),
         job_description=job_description,
         schema=schema,
         provider=provider,
@@ -1382,30 +1384,47 @@ def main(argv: Sequence[str] | None = None) -> int:
             audit_enabled = True
 
         audit_report: AuditReport | None = None
+        judgment: AtsJudgment | None = None
         auto_repair_attempts = 0
         resolved_issues: list[AuditIssue] = []
 
         if audit_enabled:
+            pdf_text = extract_text(args.out)
             _emit_progress(
                 args.progress,
                 "auditing",
                 "Auditando fidelidad, trazabilidad y calidad ATS",
                 status="active",
             )
-            audit_report, audit_cached, audit_elapsed_ms = _run_audit_step(
-                rendered_cv,
-                profile,
-                job_analysis=job_analysis,
-                match_report=match_report,
-                traceability=traceability,
-                report=report,
-                out_path=args.out,
-                job_description=job_description,
-                schema=schema,
-                provider=judge_provider,
-                model=judge_model,
-                cache=stage_cache,
-            )
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+                audit_future = executor.submit(
+                    _run_audit_step,
+                    rendered_cv,
+                    profile,
+                    job_analysis=job_analysis,
+                    match_report=match_report,
+                    traceability=traceability,
+                    report=report,
+                    out_path=args.out,
+                    job_description=job_description,
+                    schema=schema,
+                    provider=judge_provider,
+                    model=judge_model,
+                    cache=stage_cache,
+                    pdf_text=pdf_text,
+                )
+                judge_future = executor.submit(
+                    judge_cv,
+                    pdf_text,
+                    job_description,
+                    ats_report=report,
+                    schema=schema,
+                    provider=judge_provider,
+                    model=judge_model,
+                    personal=profile.personal,
+                )
+                audit_report, audit_cached, audit_elapsed_ms = audit_future.result()
+                judgment = judge_future.result()
             initial_audit = audit_report
             fix_request = (
                 build_audit_fix_request(audit_report, attempt=1)
@@ -1444,6 +1463,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         cache=stage_cache,
                     )
                 )
+                repaired_pdf_text = extract_text(args.out)
                 _emit_progress(
                     args.progress,
                     "auditing",
@@ -1451,20 +1471,37 @@ def main(argv: Sequence[str] | None = None) -> int:
                     status="active",
                     cached=False,
                 )
-                audit_report, audit_cached, re_elapsed_ms = _run_audit_step(
-                    rendered_cv,
-                    profile,
-                    job_analysis=job_analysis,
-                    match_report=match_report,
-                    traceability=traceability,
-                    report=report,
-                    out_path=args.out,
-                    job_description=job_description,
-                    schema=schema,
-                    provider=judge_provider,
-                    model=judge_model,
-                    cache=stage_cache,
-                )
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+                    re_audit_future = executor.submit(
+                        _run_audit_step,
+                        rendered_cv,
+                        profile,
+                        job_analysis=job_analysis,
+                        match_report=match_report,
+                        traceability=traceability,
+                        report=report,
+                        out_path=args.out,
+                        job_description=job_description,
+                        schema=schema,
+                        provider=judge_provider,
+                        model=judge_model,
+                        cache=stage_cache,
+                        pdf_text=repaired_pdf_text,
+                    )
+                    re_judge_future = executor.submit(
+                        judge_cv,
+                        repaired_pdf_text,
+                        job_description,
+                        ats_report=report,
+                        schema=schema,
+                        provider=judge_provider,
+                        model=judge_model,
+                        personal=profile.personal,
+                    )
+                    audit_report, audit_cached, re_elapsed_ms = (
+                        re_audit_future.result()
+                    )
+                    judgment = re_judge_future.result()
                 if audit_elapsed_ms is not None and re_elapsed_ms is not None:
                     audit_elapsed_ms += re_elapsed_ms
                 elif re_elapsed_ms is not None:
@@ -1487,25 +1524,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 duration_ms=audit_elapsed_ms,
                 status="cached" if final_cached else "completed",
             )
-
-        auto_repaired = bool(auto_repair_attempts > 0 and resolved_issues)
-
-        judgment: AtsJudgment | None = None
-        if audit_enabled:
             _emit_progress(
                 args.progress,
                 "judge",
                 "Evaluando el CV con el juez ATS independiente",
+                status="completed",
             )
-            judgment = judge_cv(
-                extract_text(args.out),
-                job_description,
-                ats_report=report,
-                schema=schema,
-                provider=judge_provider,
-                model=judge_model,
-                personal=profile.personal,
-            )
+
+        auto_repaired = bool(auto_repair_attempts > 0 and resolved_issues)
     except (TailorError, GeneratorError) as exc:
         formatted = _format_tailor_error(
             exc, provider=args.provider, model=args.model
