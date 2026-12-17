@@ -130,9 +130,9 @@
   section-titles-line-thickness: 0.6pt,
   section-titles-space-above: 0.32cm,
   section-titles-space-below: 0.22cm,
-  sections-space-between-text-based-entries: 0.12cm,
+  sections-space-between-text-based-entries: 0.22cm,
   sections-space-between-regular-entries: spacing * 0.45,
-  entries-date-and-location-width: 4.4cm,
+  entries-date-and-location-width: 5.8cm,
   entries-side-space: 0cm,
   entries-highlights-space-above: 0.08cm,
   entries-highlights-space-between-items: 0.06cm,
@@ -199,6 +199,7 @@
         ],
         [
           #if item.technologies.len() > 0 [
+            #set par(justify: false)
             #emph[#safe(item.technologies.join(", "))]
           ]
         ],
@@ -214,9 +215,10 @@
     ]
   ] else if sec == "skills" and skills.len() > 0 [
     == #label-for("skills")
-    #for group in skills [
-      #strong[#safe(group.category):] #group.items.map(safe).join(", ")
-      #parbreak()
+    #for (idx, group) in skills.enumerate() [
+      #block(below: if idx < skills.len() - 1 { 0.18cm } else { 0pt })[
+        #strong[#safe(group.category):]#h(0.3em)#group.items.map(safe).join(", ")
+      ]
     ]
   ] else if sec == "education" and education.len() > 0 [
     == #label-for("education")
@@ -250,19 +252,21 @@
     ]
   ] else if sec == "languages" and languages.len() > 0 [
     == #label-for("languages")
-    #for language in languages [
-      #strong[#safe(language.name):] #safe(language.level)
-      #parbreak()
+    #for (idx, language) in languages.enumerate() [
+      #block(below: if idx < languages.len() - 1 { 0.16cm } else { 0pt })[
+        #strong[#safe(language.name):]#h(0.3em)#safe(language.level)
+      ]
     ]
   ] else if sec == "references" and references.len() > 0 [
     == #label-for("references")
-    #for item in references [
+    #for (idx, item) in references.enumerate() [
       #let parts = ()
       #if has(item.at("role", default: none)) { parts.push(safe(item.role)) }
       #if has(item.at("company", default: none)) { parts.push(safe(item.company)) }
       #if has(item.at("contact", default: none)) { parts.push(safe(item.contact)) }
-      #strong[#safe(item.name):] #parts.join(" · ")
-      #parbreak()
+      #block(below: if idx < references.len() - 1 { 0.16cm } else { 0pt })[
+        #strong[#safe(item.name):]#h(0.3em)#parts.join(" · ")
+      ]
     ]
   ]
 ]
