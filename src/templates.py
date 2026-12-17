@@ -314,7 +314,7 @@ def _build_preview_payload(root: Path | None = None) -> dict[str, Any]:
 def generate_template_previews(
     root: Path | None = None,
     *,
-    ppi: float = 144.0,
+    ppi: float = 216.0,
 ) -> list[Path]:
     """Compila las vistas previas PNG de todas las plantillas del catálogo."""
     base = Path(root) if root is not None else PROJECT_ROOT

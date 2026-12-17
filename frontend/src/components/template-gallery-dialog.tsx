@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ArrowLeft,
   Check,
   FileText,
   LayoutGrid,
+  Maximize2,
   Sparkles,
   ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -30,6 +32,11 @@ interface TemplateGalleryDialogProps {
   onSelectTemplate: (templateId: string) => void;
 }
 
+const MIN_ZOOM = 75;
+const MAX_ZOOM = 250;
+const ZOOM_STEP = 25;
+const BASE_WIDTH_PX = 680;
+
 function getPreviewUrl(tpl: CvTemplateOption): string {
   return (
     tpl.preview_url ?? `/api/templates/preview?id=${encodeURIComponent(tpl.id)}`
@@ -46,6 +53,8 @@ export function TemplateGalleryDialog({
   onSelectTemplate,
 }: TemplateGalleryDialogProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [zoomMode, setZoomMode] = useState<"fit" | "manual">("fit");
+  const [zoomPercent, setZoomPercent] = useState<number>(100);
   const [failedPreviews, setFailedPreviews] = useState<Record<string, boolean>>(
     {},
   );
@@ -54,15 +63,27 @@ export function TemplateGalleryDialog({
     ? (templates.find((tpl) => tpl.id === expandedId) ?? null)
     : null;
 
+  const openExpanded = (templateId: string) => {
+    setExpandedId(templateId);
+    setZoomMode("fit");
+    setZoomPercent(100);
+  };
+
+  const closeExpanded = () => {
+    setExpandedId(null);
+    setZoomMode("fit");
+    setZoomPercent(100);
+  };
+
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
-      setExpandedId(null);
+      closeExpanded();
     }
     onOpenChange(nextOpen);
   };
 
   const handleSelect = (templateId: string) => {
-    setExpandedId(null);
+    closeExpanded();
     onSelectTemplate(templateId);
   };
 
@@ -72,49 +93,150 @@ export function TemplateGalleryDialog({
     );
   };
 
+  const zoomIn = useCallback(() => {
+    setZoomMode("manual");
+    setZoomPercent((prev) => Math.min(MAX_ZOOM, prev + ZOOM_STEP));
+  }, []);
+
+  const zoomOut = useCallback(() => {
+    setZoomMode("manual");
+    setZoomPercent((prev) => Math.max(MIN_ZOOM, prev - ZOOM_STEP));
+  }, []);
+
+  const resetFit = useCallback(() => {
+    setZoomMode("fit");
+    setZoomPercent(100);
+  }, []);
+
+  const toggleClickZoom = () => {
+    if (zoomMode === "fit" || zoomPercent < 150) {
+      setZoomMode("manual");
+      setZoomPercent(175);
+    } else {
+      resetFit();
+    }
+  };
+
+  useEffect(() => {
+    if (!open || !expandedId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "+" || event.key === "=") {
+        event.preventDefault();
+        zoomIn();
+      } else if (event.key === "-" || event.key === "_") {
+        event.preventDefault();
+        zoomOut();
+      } else if (event.key === "0") {
+        event.preventDefault();
+        resetFit();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [expandedId, open, resetFit, zoomIn, zoomOut]);
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="flex max-h-[90vh] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
+      <DialogContent className="flex max-h-[92vh] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
         {expandedTemplate ? (
           <>
-            <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12">
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="btn-press -ml-2 h-7 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
-                  onClick={() => setExpandedId(null)}
-                >
-                  <ArrowLeft className="size-3.5" />
-                  Volver a la galería
-                </Button>
-                <span className="text-border" aria-hidden="true">
-                  /
-                </span>
-                <DialogTitle className="text-base font-semibold tracking-tight text-foreground">
-                  {expandedTemplate.name}
-                </DialogTitle>
-                <Badge
-                  variant="secondary"
-                  className="rounded-md px-2 py-0 text-[11px] font-normal"
-                >
-                  {expandedTemplate.style}
-                </Badge>
-                {expandedTemplate.id === selectedTemplateId && (
-                  <Badge className="rounded-md px-2 py-0 text-[11px] font-medium">
-                    Activa
+            <DialogHeader className="shrink-0 border-b border-border px-5 py-3.5 pr-12">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="btn-press -ml-2 h-7 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+                    onClick={closeExpanded}
+                  >
+                    <ArrowLeft className="size-3.5" />
+                    Volver
+                  </Button>
+                  <span className="text-border" aria-hidden="true">
+                    /
+                  </span>
+                  <DialogTitle className="text-base font-semibold tracking-tight text-foreground">
+                    {expandedTemplate.name}
+                  </DialogTitle>
+                  <Badge
+                    variant="secondary"
+                    className="rounded-md px-2 py-0 text-[11px] font-normal"
+                  >
+                    {expandedTemplate.style}
                   </Badge>
+                  {expandedTemplate.id === selectedTemplateId && (
+                    <Badge className="rounded-md px-2 py-0 text-[11px] font-medium">
+                      Activa
+                    </Badge>
+                  )}
+                </div>
+
+                {!failedPreviews[expandedTemplate.id] && (
+                  <div
+                    className="flex items-center gap-1 rounded-lg border border-border bg-muted/40 p-0.5"
+                    role="group"
+                    aria-label="Controles de zoom"
+                  >
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="size-7 rounded-md"
+                      onClick={zoomOut}
+                      disabled={zoomMode === "manual" && zoomPercent <= MIN_ZOOM}
+                      aria-label="Alejar"
+                      title="Alejar (-)"
+                    >
+                      <ZoomOut className="size-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 min-w-[3.5rem] rounded-md px-2 font-mono text-[11px] tabular-nums"
+                      onClick={resetFit}
+                      title="Ajustar a la ventana (0)"
+                    >
+                      {zoomMode === "fit" ? "Ajustar" : `${zoomPercent}%`}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="size-7 rounded-md"
+                      onClick={zoomIn}
+                      disabled={zoomMode === "manual" && zoomPercent >= MAX_ZOOM}
+                      aria-label="Acercar"
+                      title="Acercar (+)"
+                    >
+                      <ZoomIn className="size-3.5" />
+                    </Button>
+                    {zoomMode === "manual" && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="size-7 rounded-md"
+                        onClick={resetFit}
+                        aria-label="Ajustar página completa"
+                        title="Ajustar página completa (0)"
+                      >
+                        <Maximize2 className="size-3.5" />
+                      </Button>
+                    )}
+                  </div>
                 )}
               </div>
               <DialogDescription className="text-xs leading-relaxed text-muted-foreground">
-                {expandedTemplate.description}
+                {expandedTemplate.description} · Hacé clic en la hoja o usá los
+                controles (+ / −) para acercar el detalle tipográfico.
               </DialogDescription>
             </DialogHeader>
 
-            <div className="scroll-slim flex min-h-0 flex-1 items-center justify-center overflow-y-auto bg-muted/40 p-4 sm:p-6">
+            <div className="scroll-slim min-h-0 flex-1 overflow-auto bg-muted/40 p-4 sm:p-6">
               {failedPreviews[expandedTemplate.id] ? (
-                <div className="flex aspect-[210/297] max-h-[70vh] w-full max-w-md flex-col items-center justify-center gap-2.5 rounded-lg border border-border bg-white p-6 text-center shadow-sm">
+                <div className="mx-auto flex aspect-[210/297] max-h-[68vh] w-full max-w-md flex-col items-center justify-center gap-2.5 rounded-lg border border-border bg-white p-6 text-center shadow-sm">
                   <FileText className="size-10 text-muted-foreground/50" />
                   <p className="text-sm font-medium text-foreground">
                     Vista previa no disponible
@@ -125,13 +247,41 @@ export function TemplateGalleryDialog({
                   </p>
                 </div>
               ) : (
-                <div className="overflow-hidden rounded-lg border border-border bg-white shadow-md">
-                  <img
-                    src={getPreviewUrl(expandedTemplate)}
-                    alt={`Vista previa de ${expandedTemplate.name}`}
-                    onError={() => markPreviewFailed(expandedTemplate.id)}
-                    className="block max-h-[70vh] w-auto max-w-full object-contain"
-                  />
+                <div className="flex min-w-full justify-center">
+                  <button
+                    type="button"
+                    onClick={toggleClickZoom}
+                    aria-label={
+                      zoomMode === "fit" || zoomPercent < 150
+                        ? `Acercar vista previa de ${expandedTemplate.name}`
+                        : `Ajustar vista previa de ${expandedTemplate.name}`
+                    }
+                    className={cn(
+                      "block shrink-0 overflow-hidden rounded-lg border border-border bg-white shadow-md outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      zoomMode === "fit" || zoomPercent < 150
+                        ? "cursor-zoom-in"
+                        : "cursor-zoom-out",
+                    )}
+                    style={
+                      zoomMode === "manual"
+                        ? {
+                            width: `${Math.round((BASE_WIDTH_PX * zoomPercent) / 100)}px`,
+                          }
+                        : undefined
+                    }
+                  >
+                    <img
+                      src={getPreviewUrl(expandedTemplate)}
+                      alt={`Vista previa de ${expandedTemplate.name}`}
+                      onError={() => markPreviewFailed(expandedTemplate.id)}
+                      className={cn(
+                        "block select-none",
+                        zoomMode === "fit"
+                          ? "max-h-[68vh] w-auto max-w-full object-contain"
+                          : "h-auto w-full",
+                      )}
+                    />
+                  </button>
                 </div>
               )}
             </div>
@@ -158,7 +308,7 @@ export function TemplateGalleryDialog({
                   variant="outline"
                   size="sm"
                   className="btn-press h-8 gap-1.5 rounded-lg px-3 text-xs"
-                  onClick={() => setExpandedId(null)}
+                  onClick={closeExpanded}
                 >
                   <ArrowLeft className="size-3.5" />
                   Volver a la galería
@@ -198,8 +348,8 @@ export function TemplateGalleryDialog({
                 </DialogTitle>
               </div>
               <DialogDescription className="text-xs leading-relaxed text-muted-foreground">
-                Compará los diseños disponibles en formato A4 y hacé clic en la
-                lupa para inspeccionar el detalle tipográfico antes de elegir.
+                Compará los diseños disponibles en formato A4 y hacé clic en
+                cualquier hoja para abrirla con zoom.
                 {canQuickSwitch && (
                   <span className="mt-1 block font-medium text-foreground/80">
                     El cambio se aplica al CV generado al instante, sin volver a
@@ -226,9 +376,9 @@ export function TemplateGalleryDialog({
                           : "border-border hover:border-input",
                       )}
                     >
-                      <div className="relative aspect-[210/297] w-full overflow-hidden border-b border-border bg-white">
+                      <div className="relative flex aspect-[210/297] w-full items-start justify-center overflow-hidden border-b border-border bg-muted/30 p-2">
                         {failed ? (
-                          <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-muted/30 p-4 text-center">
+                          <div className="flex h-full w-full flex-col items-center justify-center gap-2 rounded-md border border-border bg-white p-4 text-center">
                             <FileText className="size-8 text-muted-foreground/50" />
                             <span className="text-xs font-medium text-muted-foreground">
                               Vista previa no disponible
@@ -237,22 +387,22 @@ export function TemplateGalleryDialog({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setExpandedId(tpl.id)}
+                            onClick={() => openExpanded(tpl.id)}
                             aria-label={`Ampliar vista previa de ${tpl.name}`}
-                            className="block h-full w-full cursor-zoom-in p-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                            className="flex h-full w-full cursor-zoom-in items-start justify-center overflow-hidden rounded-md border border-border/70 bg-white text-left shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <img
                               src={previewUrl}
                               alt={`Vista previa de ${tpl.name}`}
                               loading="lazy"
                               onError={() => markPreviewFailed(tpl.id)}
-                              className="h-full w-full object-contain transition-transform duration-200 group-hover:scale-[1.015]"
+                              className="h-full w-full object-contain object-top transition-transform duration-200 group-hover:scale-[1.015]"
                             />
                           </button>
                         )}
 
                         {isActive && (
-                          <Badge className="pointer-events-none absolute top-2 left-2 rounded-md px-2 py-0.5 text-[10px] font-medium shadow-xs">
+                          <Badge className="pointer-events-none absolute bottom-3 left-3 rounded-md px-2 py-0.5 text-[10px] font-medium shadow-xs">
                             Activa
                           </Badge>
                         )}
@@ -261,10 +411,10 @@ export function TemplateGalleryDialog({
                           type="button"
                           variant="secondary"
                           size="icon"
-                          onClick={() => setExpandedId(tpl.id)}
+                          onClick={() => openExpanded(tpl.id)}
                           aria-label={`Ampliar ${tpl.name}`}
-                          title="Ampliar vista previa"
-                          className="btn-press absolute top-2 right-2 size-7 rounded-lg border border-border/80 bg-card/90 text-foreground shadow-xs backdrop-blur-xs hover:bg-card"
+                          title="Ampliar con zoom"
+                          className="btn-press absolute right-3 bottom-3 size-7 rounded-lg border border-border/80 bg-card/95 text-foreground shadow-xs backdrop-blur-xs hover:bg-card"
                         >
                           <ZoomIn className="size-3.5" />
                         </Button>
