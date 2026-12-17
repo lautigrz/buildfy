@@ -752,7 +752,10 @@ export interface RerenderPayload {
   includeTechLinks?: boolean;
   template?: string;
   company?: CompanyInfo | null;
-  baseResult?: Pick<CvResult, "job_analysis" | "match_report" | "cv">;
+  baseResult?: Pick<
+    CvResult,
+    "job_analysis" | "match_report" | "cv" | "audit" | "judge"
+  >;
 }
 
 export interface CvAgentApi {

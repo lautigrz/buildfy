@@ -1088,6 +1088,7 @@ def _run_rerender_command(argv: Sequence[str]) -> int:
             schema=schema,
             match_report=match_report,
         )
+        baseline: TailoredCV | None = None
         if isinstance(base, dict) and base.get("cv") is not None:
             try:
                 baseline = parse_edited_cv(base["cv"], schema)
@@ -1161,8 +1162,26 @@ def _run_rerender_command(argv: Sequence[str]) -> int:
         trims = [
             adj for adj in fit.adjustments if not adj.startswith("compactar layout")
         ]
+        content_unchanged = (
+            baseline is not None
+            and not trims
+            and rendered_cv.model_dump(mode="json") == baseline.model_dump(mode="json")
+        )
+        preserved_audit: AuditReport | None = None
+        preserved_judge: AtsJudgment | None = None
+        if content_unchanged and isinstance(base, dict):
+            if base.get("audit") is not None:
+                try:
+                    preserved_audit = AuditReport.model_validate(base["audit"])
+                except (ValidationError, ValueError, TypeError):
+                    preserved_audit = None
+            if base.get("judge") is not None:
+                try:
+                    preserved_judge = AtsJudgment.model_validate(base["judge"])
+                except (ValidationError, ValueError, TypeError):
+                    preserved_judge = None
         manual_edit = {
-            "edited": True,
+            "edited": not content_unchanged,
             "warnings": warnings,
             "adjustments": fit.adjustments,
             "trimmed": bool(trims),
@@ -1194,11 +1213,11 @@ def _run_rerender_command(argv: Sequence[str]) -> int:
             feedback,
             company,
             schema=schema,
-            judgment=None,
+            judgment=preserved_judge,
             job_analysis=job_analysis,
             match_report=match_report,
             traceability=traceability,
-            audit_report=None,
+            audit_report=preserved_audit,
             manual_edit=manual_edit,
             template_id=template_entry.id if template_entry is not None else None,
         )
