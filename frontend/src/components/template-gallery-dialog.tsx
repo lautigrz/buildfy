@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -58,12 +58,15 @@ export function TemplateGalleryDialog({
   const [failedPreviews, setFailedPreviews] = useState<Record<string, boolean>>(
     {},
   );
+  const galleryScrollRef = useRef<HTMLDivElement | null>(null);
+  const savedScrollTopRef = useRef<number>(0);
 
   const expandedTemplate = expandedId
     ? (templates.find((tpl) => tpl.id === expandedId) ?? null)
     : null;
 
   const openExpanded = (templateId: string) => {
+    savedScrollTopRef.current = galleryScrollRef.current?.scrollTop ?? 0;
     setExpandedId(templateId);
     setZoomMode("fit");
     setZoomPercent(100);
@@ -77,10 +80,18 @@ export function TemplateGalleryDialog({
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
+      savedScrollTopRef.current = 0;
       closeExpanded();
     }
     onOpenChange(nextOpen);
   };
+
+  useLayoutEffect(() => {
+    if (!open || expandedId !== null) return;
+    if (galleryScrollRef.current) {
+      galleryScrollRef.current.scrollTop = savedScrollTopRef.current;
+    }
+  }, [expandedId, open]);
 
   const handleSelect = (templateId: string) => {
     closeExpanded();
@@ -359,7 +370,10 @@ export function TemplateGalleryDialog({
               </DialogDescription>
             </DialogHeader>
 
-            <div className="scroll-slim min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            <div
+              ref={galleryScrollRef}
+              className="scroll-slim min-h-0 flex-1 overflow-y-auto px-5 py-4"
+            >
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {templates.map((tpl) => {
                   const isActive = tpl.id === selectedTemplateId;
@@ -460,7 +474,7 @@ export function TemplateGalleryDialog({
                               size="sm"
                               disabled={isBusy}
                               onClick={() => handleSelect(tpl.id)}
-                              className="btn-press h-8 w-full rounded-lg text-xs font-medium hover:border-primary hover:bg-primary hover:text-primary-foreground"
+                              className="btn-press h-8 w-full rounded-lg text-xs font-medium hover:border-black! hover:bg-black! hover:text-white!"
                             >
                               Usar diseño
                             </Button>
