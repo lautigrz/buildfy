@@ -11,6 +11,7 @@ import {
 } from "@/components/profile-editor-modal";
 import { ProofPanel } from "@/components/proof-panel";
 import { ResultNotes } from "@/components/result-notes";
+import { TemplateGalleryDialog } from "@/components/template-gallery-dialog";
 import { TopBar } from "@/components/top-bar";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Toaster } from "@/components/ui/sonner";
@@ -231,6 +232,7 @@ const FALLBACK_TEMPLATES: CvTemplateOption[] = [
       "Plantilla clásica de una página estilo Harvard, limpia y directa para ATS.",
     style: "Clásica / Harvard",
     default: true,
+    preview_url: "/api/templates/preview?id=silver-dev-cv",
   },
   {
     id: "basic-resume",
@@ -241,6 +243,7 @@ const FALLBACK_TEMPLATES: CvTemplateOption[] = [
       "Diseño minimalista estilo Jake's Resume, ideal para perfiles técnicos y de ingeniería.",
     style: "Tech / Minimalista",
     default: false,
+    preview_url: "/api/templates/preview?id=basic-resume",
   },
   {
     id: "modern-cv",
@@ -251,6 +254,7 @@ const FALLBACK_TEMPLATES: CvTemplateOption[] = [
       "Estilo moderno con acentos tipográficos sutiles y excelente jerarquía visual.",
     style: "Moderna / Acento",
     default: false,
+    preview_url: "/api/templates/preview?id=modern-cv",
   },
   {
     id: "rendercv",
@@ -261,6 +265,7 @@ const FALLBACK_TEMPLATES: CvTemplateOption[] = [
       "Formato profesional pensado para ingeniería, claro, denso y equilibrado.",
     style: "Profesional / Ingeniería",
     default: false,
+    preview_url: "/api/templates/preview?id=rendercv",
   },
   {
     id: "cv-soft-and-hard",
@@ -271,16 +276,40 @@ const FALLBACK_TEMPLATES: CvTemplateOption[] = [
       "Estructura ordenada que destaca habilidades blandas, técnicas y experiencia.",
     style: "Estructurada / Habilidades",
     default: false,
+    preview_url: "/api/templates/preview?id=cv-soft-and-hard",
   },
   {
     id: "pro-academic-cv",
     name: "Pro Academic",
-    package: "@preview/pro-academic-cv:0.1.0",
+    package: "@preview/pro-academic-cv:0.1.1",
     file: "templates/pro-academic-cv.typ",
     description:
       "Estética editorial y académica, sobria y legible para investigación o docencia.",
     style: "Académica / Editorial",
     default: false,
+    preview_url: "/api/templates/preview?id=pro-academic-cv",
+  },
+  {
+    id: "exp-resume",
+    name: "Exp Resume",
+    package: "@preview/exp-resume:0.3.0",
+    file: "templates/exp-resume.typ",
+    description:
+      "Diseño sobrio orientado a experiencia con tipografía serif clásica y énfasis en roles.",
+    style: "Experiencia / Clásica",
+    default: false,
+    preview_url: "/api/templates/preview?id=exp-resume",
+  },
+  {
+    id: "acorn-resume",
+    name: "Acorn Resume",
+    package: "@preview/acorn-resume:0.1.0",
+    file: "templates/acorn-resume.typ",
+    description:
+      "Plantilla limpia sans-serif con títulos en mayúsculas y estructura muy escaneable por ATS.",
+    style: "Limpia / Sans-Serif",
+    default: false,
+    preview_url: "/api/templates/preview?id=acorn-resume",
   },
 ];
 
@@ -349,6 +378,7 @@ export default function App() {
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [profileEditorMode, setProfileEditorMode] =
     useState<ProfileEditorMode>("edit");
+  const [templateGalleryOpen, setTemplateGalleryOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [cvDraft, setCvDraft] = useState<TailoredCvData | null>(null);
   const [renderedCv, setRenderedCv] = useState<TailoredCvData | null>(null);
@@ -1114,6 +1144,18 @@ export default function App() {
     [generationContext, renderedCv, rerender, status],
   );
 
+  const handleSelectTemplateFromGallery = useCallback(
+    (nextId: string) => {
+      setTemplateGalleryOpen(false);
+      if (renderedCv && generationContext) {
+        handleQuickTemplateChange(nextId);
+      } else {
+        setTemplateId(nextId);
+      }
+    },
+    [generationContext, handleQuickTemplateChange, renderedCv],
+  );
+
   useEffect(() => {
     if (
       !autoApply ||
@@ -1391,6 +1433,7 @@ export default function App() {
               templates={templates}
               templateId={templateId}
               onTemplateChange={setTemplateId}
+              onOpenTemplateGallery={() => setTemplateGalleryOpen(true)}
               onToggleSection={toggleSection}
               onIncludeTechLinksChange={setIncludeTechLinks}
               useJudge={useJudge}
@@ -1436,6 +1479,7 @@ export default function App() {
               templates={templates}
               templateId={templateId}
               onQuickTemplateChange={handleQuickTemplateChange}
+              onOpenTemplateGallery={() => setTemplateGalleryOpen(true)}
               hasPreAnalysis={Boolean(preAnalysis)}
               onShowPreAnalysis={() => setRightView("analysis")}
               result={result}
@@ -1483,6 +1527,16 @@ export default function App() {
               applySchemaPreset(entry.default_schema);
             }
           }}
+        />
+
+        <TemplateGalleryDialog
+          open={templateGalleryOpen}
+          onOpenChange={setTemplateGalleryOpen}
+          templates={templates}
+          selectedTemplateId={templateId}
+          canQuickSwitch={Boolean(renderedCv && generationContext)}
+          isBusy={isBusy || isRerendering}
+          onSelectTemplate={handleSelectTemplateFromGallery}
         />
 
         <Toaster position="bottom-right" />

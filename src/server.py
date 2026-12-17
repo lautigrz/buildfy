@@ -40,7 +40,7 @@ from src.profiles import (
 )
 from src.providers import provider_catalog
 from src.samples import load_sample_text, samples_as_dicts
-from src.templates import templates_as_dicts
+from src.templates import template_preview_path, templates_as_dicts
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
@@ -239,6 +239,10 @@ class CvAgentHandler(BaseHTTPRequestHandler):
             _send_json(self, HTTPStatus.OK, {"ok": True, "templates": templates_as_dicts()})
             return
 
+        if path == "/api/templates/preview":
+            self._handle_template_preview(parsed.query)
+            return
+
         if path == "/api/samples":
             _send_json(self, HTTPStatus.OK, {"ok": True, "samples": samples_as_dicts()})
             return
@@ -319,6 +323,34 @@ class CvAgentHandler(BaseHTTPRequestHandler):
             return
 
         _send_json(self, HTTPStatus.NOT_FOUND, {"ok": False, "error": "Ruta no encontrada."})
+
+    def _handle_template_preview(self, raw_query: str) -> None:
+        template_id = parse_qs(raw_query).get("id", [""])[0].strip()
+        try:
+            preview_path = template_preview_path(template_id)
+        except ValueError:
+            _send_json(
+                self,
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": "Plantilla no encontrada."},
+            )
+            return
+
+        if not preview_path.is_file():
+            _send_json(
+                self,
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": "Vista previa no disponible."},
+            )
+            return
+
+        data = preview_path.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "public, max-age=3600")
+        self.end_headers()
+        self.wfile.write(data)
 
     def _handle_save_pdf(self) -> None:
         global _SAVED_PDF_PATH

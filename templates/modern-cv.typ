@@ -127,7 +127,8 @@
   author-dict.insert("address", safe(data.personal.location))
 }
 
-#let safe-sans = ("Liberation Sans", "DejaVu Sans", "Segoe UI", "Arial")
+#let body-sans = ("Source Sans 3", "Source Sans Pro", "Segoe UI", "Liberation Sans", "Arial")
+#let header-sans = ("Roboto", "Source Sans 3", "Segoe UI", "Liberation Sans", "Arial")
 
 #show: resume.with(
   author: author-dict,
@@ -138,8 +139,8 @@
   show-address-icon: false,
   use-smallcaps: false,
   language: data.lang,
-  font: safe-sans,
-  header-font: safe-sans,
+  font: body-sans,
+  header-font: header-sans,
   paper-size: "a4",
   contact-items-separator: box[#h(4pt)#text("·")#h(4pt)],
   contact-items-inset: (:),

@@ -105,7 +105,7 @@
   email: safe(data.personal.email),
   phone: safe(data.personal.phone),
   accent-color: accent,
-  font: ("Liberation Serif", "DejaVu Serif", "Times New Roman", "New Computer Modern"),
+  font: ("New Computer Modern", "Libertinus Serif", "Liberation Serif", "Times New Roman"),
   paper: "a4",
   author-font-size: body-size * 1.85,
   font-size: body-size,

@@ -163,6 +163,130 @@ def _compile_with_cli(
         raise RenderError(message or "Typst devolvió un error sin mensaje.")
 
 
+def _compile_png_with_python(
+    typ_file: Path,
+    root: Path,
+    package_path: Path | None,
+    *,
+    ppi: float = 144.0,
+) -> bytes:
+    import inspect
+
+    import typst
+
+    try:
+        parameters = inspect.signature(typst.compile).parameters
+    except (TypeError, ValueError):
+        parameters = {}
+    options: dict[str, Any] = {
+        "root": str(root),
+        "format": "png",
+        "ppi": ppi,
+    }
+    if package_path is not None and "package_path" in parameters:
+        options["package_path"] = str(package_path)
+
+    raw = typst.compile(str(typ_file), **options)
+    page_bytes = raw[0] if isinstance(raw, list) else raw
+    if not isinstance(page_bytes, (bytes, bytearray)) or len(page_bytes) == 0:
+        raise RenderError("Typst no devolvió bytes PNG válidos.")
+    return bytes(page_bytes)
+
+
+def _compile_png_with_cli(
+    typ_file: Path,
+    png_file: Path,
+    root: Path,
+    package_path: Path | None,
+    *,
+    ppi: float = 144.0,
+) -> None:
+    executable = shutil.which("typst")
+    if executable is None:
+        raise RenderError("El CLI de Typst no está instalado.")
+    command = [
+        executable,
+        "compile",
+        str(typ_file),
+        str(png_file),
+        "--format",
+        "png",
+        "--ppi",
+        str(ppi),
+        "--pages",
+        "1",
+        "--root",
+        str(root),
+    ]
+    if package_path is not None:
+        command.extend(["--package-path", str(package_path)])
+    process = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if process.returncode != 0:
+        message = (process.stderr or process.stdout or "").strip()
+        raise RenderError(message or "Typst devolvió un error sin mensaje.")
+
+
+def render_cv_png(
+    data: dict[str, Any],
+    out_path: Path,
+    template_path: Path,
+    *,
+    ppi: float = 144.0,
+) -> Path:
+    """Renderiza la primera página de ``data`` con la plantilla indicada a PNG."""
+    template_path = Path(template_path)
+    out_path = Path(out_path)
+
+    if not template_path.is_file():
+        raise RenderError(f"No existe la plantilla: {template_path}")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    package_path = _package_path(template_path)
+
+    with tempfile.TemporaryDirectory(prefix="cv-agent-png-") as tmp:
+        workdir = Path(tmp)
+        typ_file = _prepare_workdir(workdir, template_path, data)
+        png_file = workdir / "cv.png"
+
+        errors: list[str] = []
+        compiled = False
+
+        try:
+            png_bytes = _compile_png_with_python(
+                typ_file, workdir, package_path, ppi=ppi
+            )
+            png_file.write_bytes(png_bytes)
+            compiled = True
+        except ImportError:
+            errors.append("Paquete Python 'typst' no disponible.")
+        except Exception as exc:
+            errors.append(f"typst.compile: {exc}")
+
+        if not compiled:
+            try:
+                _compile_png_with_cli(
+                    typ_file, png_file, workdir, package_path, ppi=ppi
+                )
+                compiled = True
+            except RenderError as exc:
+                errors.append(f"typst CLI: {exc}")
+
+        if not compiled or not png_file.is_file() or png_file.stat().st_size == 0:
+            detail = " | ".join(error for error in errors if error)
+            raise RenderError(detail or "No se pudo generar el PNG.")
+
+        shutil.copyfile(png_file, out_path)
+
+    return out_path
+
+
 def render_cv(data: dict[str, Any], out_path: Path, template_path: Path) -> Path:
     """Renderiza ``data`` con la plantilla indicada y devuelve la ruta del PDF."""
     template_path = Path(template_path)
