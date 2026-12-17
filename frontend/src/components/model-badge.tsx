@@ -4,6 +4,7 @@ import {
   ChevronDown,
   CircleAlert,
   Cpu,
+  HelpCircle,
   Loader2,
   Minus,
   RefreshCw,
@@ -24,6 +25,11 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type {
   ConfigResponse,
@@ -46,6 +52,29 @@ interface PresetOption {
   description: string;
   disabled: boolean;
   disabledReason?: string;
+}
+
+function StageHelpTooltip({ text, label }: { text: string; label: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          className="inline-flex shrink-0 cursor-help items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25"
+        >
+          <HelpCircle className="size-3.5" aria-hidden="true" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent
+        side="top"
+        sideOffset={6}
+        className="max-w-[260px] text-xs leading-relaxed"
+      >
+        {text}
+      </TooltipContent>
+    </Tooltip>
+  );
 }
 
 interface ModelBadgeProps {
@@ -200,6 +229,42 @@ export function ModelBadge({
     });
   };
 
+  const hasCustomStageRouting = Boolean(analysisProvider || judgeProvider);
+  const isJudgeSkippedByDefault =
+    stageRouting.preset === "all_local" ||
+    (!judgeProvider && selectedProvider === "ollama");
+
+  const effectiveAnalysisLabel = analysisProvider
+    ? `${analysisProvider} / ${analysisModel || analysisModelOptions[0] || "predeterminado"}`
+    : selectedProvider
+      ? `${selectedProvider} / ${displayModel}`
+      : "—";
+
+  const effectiveGenerationLabel = selectedProvider
+    ? `${selectedProvider} / ${displayModel}`
+    : "—";
+
+  const effectiveJudgeLabel = judgeProvider
+    ? `${judgeProvider} / ${judgeModel || judgeModelOptions[0] || "predeterminado"}`
+    : isJudgeSkippedByDefault
+      ? "Omitido (Ollama)"
+      : selectedProvider
+        ? `${selectedProvider} / ${displayModel}`
+        : "—";
+
+  const focusStageControl = (targetId: string, openStages: boolean) => {
+    if (openStages && !stageConfigOpen) {
+      setManualStageOpen(true);
+    }
+    requestAnimationFrame(() => {
+      const el = document.getElementById(targetId);
+      if (el instanceof HTMLElement) {
+        el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        el.focus();
+      }
+    });
+  };
+
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -290,9 +355,15 @@ export function ModelBadge({
           {ok ? (
             <>
               <div className="space-y-1.5">
-                <p className="text-xs font-medium text-foreground">
-                  Estrategia por etapa
-                </p>
+                <div className="flex items-center gap-1.5">
+                  <p className="text-xs font-medium text-foreground">
+                    Estrategia por etapa
+                  </p>
+                  <StageHelpTooltip
+                    label="Ayuda sobre estrategia de ejecución"
+                    text="Elegí un preset rápido o configurá un proveedor y modelo distinto para cada etapa del pipeline."
+                  />
+                </div>
                 <div
                   role="radiogroup"
                   aria-label="Estrategia por etapa"
@@ -346,10 +417,71 @@ export function ModelBadge({
 
               <Separator />
 
+              <div className="space-y-1.5 rounded-lg border border-border bg-muted/20 p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-medium text-foreground">
+                    Resumen por etapa
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      focusStageControl("analysis-provider-select", true)
+                    }
+                    className="text-[11px] font-medium text-primary transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25"
+                  >
+                    Elegir modelo por etapa
+                  </button>
+                </div>
+                <div className="grid gap-1">
+                  {[
+                    {
+                      label: "Análisis",
+                      value: effectiveAnalysisLabel,
+                      targetId: "analysis-provider-select",
+                      openStages: true,
+                    },
+                    {
+                      label: "Generación",
+                      value: effectiveGenerationLabel,
+                      targetId: "provider-select",
+                      openStages: false,
+                    },
+                    {
+                      label: "Auditoría / Juez",
+                      value: effectiveJudgeLabel,
+                      targetId: "judge-provider-select",
+                      openStages: true,
+                    },
+                  ].map((row) => (
+                    <button
+                      key={row.label}
+                      type="button"
+                      onClick={() =>
+                        focusStageControl(row.targetId, row.openStages)
+                      }
+                      className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25"
+                    >
+                      <span className="shrink-0 text-[11px] text-muted-foreground">
+                        {row.label}
+                      </span>
+                      <span className="min-w-0 truncate font-mono text-[11px] text-foreground">
+                        {row.value}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="space-y-3">
-                <p className="text-xs font-medium text-muted-foreground">
-                  Generación del CV
-                </p>
+                <div className="flex items-center gap-1.5">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    Generación del CV
+                  </p>
+                  <StageHelpTooltip
+                    label="Ayuda sobre generación del CV"
+                    text="Redacta el resumen, selecciona tus experiencias/proyectos más relevantes y adapta cada bullet con trazabilidad. Conviene usar el modelo más preciso."
+                  />
+                </div>
 
                 <div className="space-y-1.5">
                   <label
@@ -413,9 +545,17 @@ export function ModelBadge({
                 <CollapsibleTrigger asChild>
                   <button
                     type="button"
-                    className="flex w-full items-center justify-between px-3 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/50"
+                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/50"
                   >
-                    <span>Configurar por etapa</span>
+                    <span className="flex items-center gap-2">
+                      <span>Elegir modelo por etapa</span>
+                      <Badge
+                        variant="secondary"
+                        className="h-4 rounded px-1.5 text-[10px] font-normal text-muted-foreground"
+                      >
+                        {hasCustomStageRouting ? "Personalizado" : "Heredado"}
+                      </Badge>
+                    </span>
                     <ChevronDown
                       className={cn(
                         "size-3.5 text-muted-foreground transition-transform",
@@ -427,9 +567,15 @@ export function ModelBadge({
 
                 <CollapsibleContent className="space-y-3 border-t border-border px-3 py-3">
                   <div className="space-y-2">
-                    <p className="text-[11px] font-medium text-foreground">
-                      Análisis y matching
-                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-[11px] font-medium text-foreground">
+                        Análisis y matching
+                      </p>
+                      <StageHelpTooltip
+                        label="Ayuda sobre análisis y matching"
+                        text="Extrae los requisitos de la oferta y calcula tu compatibilidad antes de redactar el CV. Podés usar Ollama local o un modelo rápido para ahorrar tokens."
+                      />
+                    </div>
                     <div className="grid gap-2">
                       <div className="relative">
                         <select
@@ -485,9 +631,15 @@ export function ModelBadge({
                   <Separator />
 
                   <div className="space-y-2">
-                    <p className="text-[11px] font-medium text-foreground">
-                      Auditoría y Juez ATS
-                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-[11px] font-medium text-foreground">
+                        Auditoría y Juez ATS
+                      </p>
+                      <StageHelpTooltip
+                        label="Ayuda sobre auditoría y juez ATS"
+                        text="Revisa el PDF final para detectar errores de fidelidad, evaluar el encaje ATS y autocorregir hallazgos críticos. Podés usar un modelo rápido o desactivarlo."
+                      />
+                    </div>
                     <div className="grid gap-2">
                       <div className="relative">
                         <select

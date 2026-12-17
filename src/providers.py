@@ -146,6 +146,10 @@ def _openrouter_base_url() -> str:
     return os.environ.get("OPENROUTER_BASE_URL") or OPENROUTER_BASE_URL
 
 
+def _openrouter_think_enabled() -> bool:
+    return _bool_from_env("OPENROUTER_THINK", False)
+
+
 def ollama_base_url() -> str:
     raw = (os.environ.get("OLLAMA_BASE_URL") or OLLAMA_BASE_URL).strip()
     cleaned = raw.rstrip("/")
@@ -755,22 +759,34 @@ def _openai_compatible_generate(
     def request(body: dict[str, Any]) -> Any:
         return _call_with_retries(lambda: client.chat.completions.create(**body))
 
-    try:
-        response = request(payload)
-    except Exception as exc:
-        if "response_format" not in str(exc).casefold():
-            raise ProviderError(
-                f"Error llamando a {label}: {_safe_message(exc)}"
-            ) from exc
-        fallback = {
-            key: value for key, value in payload.items() if key != "response_format"
-        }
+    current_payload = dict(payload)
+    while True:
         try:
-            response = request(fallback)
-        except Exception as retry_exc:
-            raise ProviderError(
-                f"Error llamando a {label}: {_safe_message(retry_exc)}"
-            ) from retry_exc
+            response = request(current_payload)
+            break
+        except Exception as exc:
+            lowered = str(exc).casefold()
+            removed = False
+            if "response_format" in current_payload and "response_format" in lowered:
+                current_payload = {
+                    key: value
+                    for key, value in current_payload.items()
+                    if key != "response_format"
+                }
+                removed = True
+            if "extra_body" in current_payload and any(
+                marker in lowered for marker in ("reasoning", "extra_body", "unknown")
+            ):
+                current_payload = {
+                    key: value
+                    for key, value in current_payload.items()
+                    if key != "extra_body"
+                }
+                removed = True
+            if not removed:
+                raise ProviderError(
+                    f"Error llamando a {label}: {_safe_message(exc)}"
+                ) from exc
 
     try:
         content = response.choices[0].message.content
@@ -862,11 +878,17 @@ class OpenRouterProvider:
         messages = _openai_messages(
             system_prompt, user_prompt, schema, validation_error
         )
+        extra_body = (
+            None
+            if _openrouter_think_enabled()
+            else {"reasoning": {"enabled": False}}
+        )
         return _openai_compatible_generate(
             self._client,
             label="OpenRouter",
             model=model,
             messages=messages,
+            extra_body=extra_body,
             max_tokens=MAX_TOKENS,
         )
 

@@ -1,7 +1,12 @@
-import { Check, Loader2, X, Zap } from "lucide-react";
+import { Check, HelpCircle, Loader2, X, Zap } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type {
   RunMode,
@@ -28,17 +33,68 @@ type PipelineStageId = Exclude<RunStage, "idle" | "done">;
 const STAGE_CATALOG: readonly {
   id: PipelineStageId;
   label: string;
+  description: string;
   core?: boolean;
 }[] = [
-  { id: "loading", label: "Perfil", core: true },
-  { id: "analyzing_job", label: "Análisis", core: true },
-  { id: "matching", label: "Encaje" },
-  { id: "company", label: "Empresa" },
-  { id: "llm", label: "Modelo", core: true },
-  { id: "rendering", label: "PDF", core: true },
-  { id: "ats", label: "ATS", core: true },
-  { id: "auditing", label: "Auditoría" },
-  { id: "judge", label: "Juez" },
+  {
+    id: "loading",
+    label: "Perfil",
+    description:
+      "Carga tu perfil local y enmascara datos personales antes de llamar a cualquier modelo (local, sin LLM).",
+    core: true,
+  },
+  {
+    id: "analyzing_job",
+    label: "Análisis",
+    description:
+      "Usa LLM para extraer requisitos clave, stack técnico y señales ATS de la oferta laboral.",
+    core: true,
+  },
+  {
+    id: "matching",
+    label: "Encaje",
+    description:
+      "Calcula compatibilidad, fortalezas y brechas frente al puesto para priorizar qué destacar (LLM).",
+  },
+  {
+    id: "company",
+    label: "Empresa",
+    description:
+      "Consulta la web de la empresa para sumar contexto real al resumen profesional (opcional, sin inventar experiencia).",
+  },
+  {
+    id: "llm",
+    label: "Modelo",
+    description:
+      "Redacta el resumen, selecciona tus experiencias/proyectos y adapta cada bullet con trazabilidad al perfil (LLM).",
+    core: true,
+  },
+  {
+    id: "rendering",
+    label: "PDF",
+    description:
+      "Compila el CV con Typst y ajusta el espaciado para garantizar una sola página A4 (determinista, local).",
+    core: true,
+  },
+  {
+    id: "ats",
+    label: "ATS",
+    description:
+      "Verifica legibilidad de texto, cantidad de páginas, contacto y palabras clave del PDF (determinista, local).",
+    core: true,
+  },
+  {
+    id: "auditing",
+    label: "Auditoría",
+    description:
+      "Revisa la fidelidad del CV contra tu perfil y detecta posibles inconsistencias antes de entregarlo (LLM).",
+  },
+  {
+    id: "judge",
+    label: "Juez",
+    description:
+      "Evalúa el encaje ATS del PDF final y aplica autocorrecciones ante hallazgos críticos (LLM).",
+  },
 ];
 
 function formatDuration(ms?: number): string | null {
@@ -263,6 +319,24 @@ export function GenerationStatus({
                   )}
                 </span>
                 <span className="truncate">{item.label}</span>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={`Qué hace la etapa ${item.label}`}
+                      className="inline-flex shrink-0 cursor-help items-center justify-center rounded-sm text-muted-foreground/75 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25"
+                    >
+                      <HelpCircle className="size-3" aria-hidden="true" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent
+                    side="top"
+                    sideOffset={6}
+                    className="max-w-[240px] text-xs leading-relaxed"
+                  >
+                    {item.description}
+                  </TooltipContent>
+                </Tooltip>
               </span>
 
               {(stepStatus === "cached" || duration) && (
