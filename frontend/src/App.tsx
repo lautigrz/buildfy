@@ -32,6 +32,7 @@ import type {
   CvSchemaId,
   CvSchemaPreset,
   CvSectionKey,
+  CvTemplateOption,
   JobAnalysis,
   MatchReport,
   PreAnalysisResult,
@@ -220,12 +221,76 @@ const FALLBACK_SCHEMAS: CvSchemaPreset[] = [
   },
 ];
 
+const FALLBACK_TEMPLATES: CvTemplateOption[] = [
+  {
+    id: "silver-dev-cv",
+    name: "Silver Dev (Clásica)",
+    package: "@preview/silver-dev-cv:1.0.2",
+    file: "templates/cv.typ",
+    description:
+      "Plantilla clásica de una página estilo Harvard, limpia y directa para ATS.",
+    style: "Clásica / Harvard",
+    default: true,
+  },
+  {
+    id: "basic-resume",
+    name: "Basic Resume (Jake's)",
+    package: "@preview/basic-resume:0.2.9",
+    file: "templates/basic-resume.typ",
+    description:
+      "Diseño minimalista estilo Jake's Resume, ideal para perfiles técnicos y de ingeniería.",
+    style: "Tech / Minimalista",
+    default: false,
+  },
+  {
+    id: "modern-cv",
+    name: "Modern CV (Awesome)",
+    package: "@preview/modern-cv:0.9.0",
+    file: "templates/modern-cv.typ",
+    description:
+      "Estilo moderno con acentos tipográficos sutiles y excelente jerarquía visual.",
+    style: "Moderna / Acento",
+    default: false,
+  },
+  {
+    id: "rendercv",
+    name: "RenderCV",
+    package: "@preview/rendercv:0.3.0",
+    file: "templates/rendercv.typ",
+    description:
+      "Formato profesional pensado para ingeniería, claro, denso y equilibrado.",
+    style: "Profesional / Ingeniería",
+    default: false,
+  },
+  {
+    id: "cv-soft-and-hard",
+    name: "Soft & Hard",
+    package: "@preview/cv-soft-and-hard:0.1.0",
+    file: "templates/cv-soft-and-hard.typ",
+    description:
+      "Estructura ordenada que destaca habilidades blandas, técnicas y experiencia.",
+    style: "Estructurada / Habilidades",
+    default: false,
+  },
+  {
+    id: "pro-academic-cv",
+    name: "Pro Academic",
+    package: "@preview/pro-academic-cv:0.1.0",
+    file: "templates/pro-academic-cv.typ",
+    description:
+      "Estética editorial y académica, sobria y legible para investigación o docencia.",
+    style: "Académica / Editorial",
+    default: false,
+  },
+];
+
 interface GenerationContext {
   jobText: string;
   profileId: string | null;
   schemaId: CvSchemaId;
   sections: CvSectionKey[];
   includeTechLinks: boolean;
+  templateId: string;
   company: CompanyInfo | null;
   jobAnalysis: JobAnalysis | null;
   matchReport: MatchReport | null;
@@ -237,6 +302,9 @@ export default function App() {
   const [companyUrl, setCompanyUrl] = useState("");
   const [lang, setLang] = useState<CvLanguageOption>("auto");
   const [schemas, setSchemas] = useState<CvSchemaPreset[]>(FALLBACK_SCHEMAS);
+  const [templates, setTemplates] =
+    useState<CvTemplateOption[]>(FALLBACK_TEMPLATES);
+  const [templateId, setTemplateId] = useState<string>("silver-dev-cv");
   const [samples, setSamples] = useState<SampleJob[]>([]);
   const [schemaId, setSchemaId] = useState<CvSchemaId>("it");
   const [selectedSections, setSelectedSections] = useState<CvSectionKey[]>(
@@ -575,6 +643,29 @@ export default function App() {
     }
   }, []);
 
+  const loadTemplates = useCallback(async () => {
+    const api = getCvAgentApi();
+    if (!api?.listTemplates) return;
+    try {
+      const data = await api.listTemplates();
+      if (data.ok && data.templates.length > 0) {
+        setTemplates(data.templates);
+        setTemplateId((current) => {
+          if (current && data.templates.some((item) => item.id === current)) {
+            return current;
+          }
+          return (
+            data.templates.find((item) => item.default)?.id ??
+            data.templates[0]?.id ??
+            "silver-dev-cv"
+          );
+        });
+      }
+    } catch {
+      /* mantener catálogo local */
+    }
+  }, []);
+
   const loadSamples = useCallback(async () => {
     const api = getCvAgentApi();
     if (!api?.listSamples) return;
@@ -592,8 +683,9 @@ export default function App() {
     void refreshConfig();
     void loadProfiles();
     void loadSchemas();
+    void loadTemplates();
     void loadSamples();
-  }, [refreshConfig, loadProfiles, loadSchemas, loadSamples]);
+  }, [refreshConfig, loadProfiles, loadSchemas, loadTemplates, loadSamples]);
 
   useEffect(() => {
     const api = getCvAgentApi();
@@ -729,6 +821,7 @@ export default function App() {
     const requestSchemaId = schemaId;
     const requestSections = [...selectedSections];
     const requestIncludeTechLinks = includeTechLinks;
+    const requestTemplateId = templateId;
 
     setEditorOpen(false);
     setCvDraft(null);
@@ -770,6 +863,7 @@ export default function App() {
         schema: requestSchemaId,
         sections: requestSections,
         includeTechLinks: requestIncludeTechLinks,
+        template: requestTemplateId,
         useJudge,
       });
 
@@ -813,6 +907,7 @@ export default function App() {
         schemaId: requestSchemaId,
         sections: requestSections,
         includeTechLinks: requestIncludeTechLinks,
+        templateId: response.result?.template ?? requestTemplateId,
         company: response.result?.company ?? null,
         jobAnalysis: response.result?.job_analysis ?? null,
         matchReport: response.result?.match_report ?? null,
@@ -854,6 +949,7 @@ export default function App() {
     selectedSections,
     stageRouting,
     status,
+    templateId,
     useJudge,
   ]);
 
@@ -885,105 +981,138 @@ export default function App() {
     setEditorOpen(true);
   }, [editorOpen, renderedCv]);
 
-  const rerender = useCallback(async () => {
-    const busy = status === "generating" || status === "analyzing";
-    if (
-      busy ||
-      rerenderingRef.current ||
-      !cvDraft ||
-      !generationContext ||
-      editorIssues.length > 0
-    ) {
-      return;
-    }
-
-    const api = getCvAgentApi();
-    if (!api?.rerender) {
-      toast.error(
-        "La recompilación en vivo no está disponible en este entorno.",
-      );
-      return;
-    }
-
-    const submitted = normalizeDraftForSubmit(cvDraft);
-    const submittedJson = JSON.stringify(submitted);
-    lastSubmittedJsonRef.current = submittedJson;
-    rerenderingRef.current = true;
-    setIsRerendering(true);
-    setRerenderError(null);
-
-    try {
-      const response = await api.rerender({
-        cv: submitted,
-        jobText: generationContext.jobText,
-        profile: generationContext.profileId ?? undefined,
-        schema: generationContext.schemaId,
-        sections: generationContext.sections,
-        includeTechLinks: generationContext.includeTechLinks,
-        company: generationContext.company,
-        baseResult: {
-          job_analysis: generationContext.jobAnalysis ?? undefined,
-          match_report: generationContext.matchReport ?? undefined,
-          cv: originalCv ?? undefined,
-        },
-      });
-
-      if (response.canceled) {
+  const rerender = useCallback(
+    async (overrideTemplateId?: string) => {
+      const busy = status === "generating" || status === "analyzing";
+      const isTemplateSwitch = overrideTemplateId !== undefined;
+      const sourceCv = isTemplateSwitch ? (cvDraft ?? renderedCv) : cvDraft;
+      if (
+        busy ||
+        rerenderingRef.current ||
+        !sourceCv ||
+        !generationContext ||
+        (!isTemplateSwitch && editorIssues.length > 0)
+      ) {
         return;
       }
 
-      if (!response.ok || !response.pdfBase64) {
-        const message = response.error ?? "No se pudo recompilar el PDF.";
+      const api = getCvAgentApi();
+      if (!api?.rerender) {
+        toast.error(
+          "La recompilación en vivo no está disponible en este entorno.",
+        );
+        return;
+      }
+
+      const nextTemplateId = overrideTemplateId ?? generationContext.templateId;
+      const submitted = normalizeDraftForSubmit(sourceCv);
+      const submittedJson = JSON.stringify(submitted);
+      lastSubmittedJsonRef.current = submittedJson;
+      rerenderingRef.current = true;
+      setIsRerendering(true);
+      setRerenderError(null);
+
+      try {
+        const response = await api.rerender({
+          cv: submitted,
+          jobText: generationContext.jobText,
+          profile: generationContext.profileId ?? undefined,
+          schema: generationContext.schemaId,
+          sections: generationContext.sections,
+          includeTechLinks: generationContext.includeTechLinks,
+          template: nextTemplateId,
+          company: generationContext.company,
+          baseResult: {
+            job_analysis: generationContext.jobAnalysis ?? undefined,
+            match_report: generationContext.matchReport ?? undefined,
+            cv: originalCv ?? undefined,
+          },
+        });
+
+        if (response.canceled) {
+          return;
+        }
+
+        if (!response.ok || !response.pdfBase64) {
+          const message = response.error ?? "No se pudo recompilar el PDF.";
+          setRerenderError(message);
+          toast.error("No se pudo recompilar el PDF.");
+          return;
+        }
+
+        setPdfBase64(response.pdfBase64);
+        setPdfBytes(base64ToBytes(response.pdfBase64));
+        if (response.result !== undefined) {
+          setResult(response.result);
+        }
+
+        const resolvedTemplateId = response.result?.template ?? nextTemplateId;
+        setGenerationContext((prev) =>
+          prev ? { ...prev, templateId: resolvedTemplateId } : prev,
+        );
+
+        const newCv = response.result?.cv ?? submitted;
+        setRenderedCv(cloneCv(newCv));
+
+        const currentDraftNormalized = draftRef.current
+          ? JSON.stringify(normalizeDraftForSubmit(draftRef.current))
+          : null;
+        if (
+          draftRef.current &&
+          (response.result?.manual_edit?.trimmed ||
+            currentDraftNormalized === submittedJson)
+        ) {
+          const synced = cloneCv(newCv);
+          setCvDraft(synced);
+          draftRef.current = synced;
+          lastSubmittedJsonRef.current = JSON.stringify(
+            normalizeDraftForSubmit(synced),
+          );
+        }
+
+        if (response.result?.manual_edit?.trimmed) {
+          toast.warning(
+            "PDF recompilado con ajustes automáticos para entrar en una página A4.",
+          );
+        } else if (response.result?.ats_passed === false) {
+          toast.warning("PDF recompilado. El ATS marcó observaciones.");
+        } else if (isTemplateSwitch) {
+          toast.success("Plantilla actualizada sin usar el LLM.");
+        } else {
+          toast.success("PDF recompilado.");
+        }
+      } catch (reason) {
+        const message =
+          reason instanceof Error
+            ? reason.message
+            : "Error inesperado al recompilar.";
         setRerenderError(message);
         toast.error("No se pudo recompilar el PDF.");
-        return;
+      } finally {
+        rerenderingRef.current = false;
+        setIsRerendering(false);
       }
+    },
+    [
+      cvDraft,
+      editorIssues.length,
+      generationContext,
+      originalCv,
+      renderedCv,
+      status,
+    ],
+  );
 
-      setPdfBase64(response.pdfBase64);
-      setPdfBytes(base64ToBytes(response.pdfBase64));
-      if (response.result !== undefined) {
-        setResult(response.result);
+  const handleQuickTemplateChange = useCallback(
+    (nextTemplateId: string) => {
+      setTemplateId(nextTemplateId);
+      const busy = status === "generating" || status === "analyzing";
+      if (renderedCv && generationContext && !busy && !rerenderingRef.current) {
+        void rerender(nextTemplateId);
       }
-
-      const newCv = response.result?.cv ?? submitted;
-      setRenderedCv(cloneCv(newCv));
-
-      const currentDraftNormalized = draftRef.current
-        ? JSON.stringify(normalizeDraftForSubmit(draftRef.current))
-        : null;
-      if (
-        response.result?.manual_edit?.trimmed ||
-        currentDraftNormalized === submittedJson
-      ) {
-        const synced = cloneCv(newCv);
-        setCvDraft(synced);
-        draftRef.current = synced;
-        lastSubmittedJsonRef.current = JSON.stringify(
-          normalizeDraftForSubmit(synced),
-        );
-      }
-
-      if (response.result?.manual_edit?.trimmed) {
-        toast.warning(
-          "PDF recompilado con ajustes automáticos para entrar en una página A4.",
-        );
-      } else if (response.result?.ats_passed === false) {
-        toast.warning("PDF recompilado. El ATS marcó observaciones.");
-      } else {
-        toast.success("PDF recompilado.");
-      }
-    } catch (reason) {
-      const message =
-        reason instanceof Error
-          ? reason.message
-          : "Error inesperado al recompilar.";
-      setRerenderError(message);
-      toast.error("No se pudo recompilar el PDF.");
-    } finally {
-      rerenderingRef.current = false;
-      setIsRerendering(false);
-    }
-  }, [cvDraft, editorIssues.length, generationContext, originalCv, status]);
+    },
+    [generationContext, renderedCv, rerender, status],
+  );
 
   useEffect(() => {
     if (
@@ -1259,6 +1388,9 @@ export default function App() {
               recommendedSchema={recommendedSchema}
               onApplyRecommendedSchema={handleApplySuggestedSchema}
               onSchemaChange={(nextId) => applySchemaPreset(nextId)}
+              templates={templates}
+              templateId={templateId}
+              onTemplateChange={setTemplateId}
               onToggleSection={toggleSection}
               onIncludeTechLinksChange={setIncludeTechLinks}
               useJudge={useJudge}
@@ -1301,6 +1433,9 @@ export default function App() {
               canEdit={Boolean(renderedCv)}
               isEditing={editorOpen}
               onEdit={openEditor}
+              templates={templates}
+              templateId={templateId}
+              onQuickTemplateChange={handleQuickTemplateChange}
               hasPreAnalysis={Boolean(preAnalysis)}
               onShowPreAnalysis={() => setRightView("analysis")}
               result={result}

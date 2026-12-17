@@ -18,6 +18,7 @@ import type {
   SaveProfilePayload,
   SaveProfileResponse,
   SchemasResponse,
+  TemplatesResponse,
   ValidateProfileResponse,
 } from "@/types/cv-agent";
 
@@ -183,6 +184,11 @@ export const browserCvAgentApi: CvAgentApi = {
   async listSchemas(): Promise<SchemasResponse> {
     const res = await fetch("/api/schemas");
     return (await res.json()) as SchemasResponse;
+  },
+
+  async listTemplates(): Promise<TemplatesResponse> {
+    const res = await fetch("/api/templates");
+    return (await res.json()) as TemplatesResponse;
   },
 
   async importProfile(): Promise<ImportProfileResponse> {

@@ -1,10 +1,12 @@
 import { useState } from "react";
 import {
   CheckCircle2,
+  ChevronDown,
   CircleAlert,
   Download,
   ExternalLink,
   FolderOpen,
+  LayoutTemplate,
   Loader2,
   PencilLine,
   ScanSearch,
@@ -20,7 +22,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import type { CvResult } from "@/types/cv-agent";
+import type { CvResult, CvTemplateOption } from "@/types/cv-agent";
 
 interface ProofPanelProps {
   pdfBytes: Uint8Array | null;
@@ -33,6 +35,9 @@ interface ProofPanelProps {
   canEdit?: boolean;
   isEditing?: boolean;
   onEdit?: () => void;
+  templates?: CvTemplateOption[];
+  templateId?: string;
+  onQuickTemplateChange?: (nextId: string) => void;
   hasPreAnalysis?: boolean;
   onShowPreAnalysis?: () => void;
   result: CvResult | null;
@@ -52,6 +57,9 @@ export function ProofPanel({
   canEdit = false,
   isEditing = false,
   onEdit,
+  templates,
+  templateId,
+  onQuickTemplateChange,
   hasPreAnalysis = false,
   onShowPreAnalysis,
   result,
@@ -116,6 +124,35 @@ export function ProofPanel({
         </div>
 
         <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:flex-nowrap">
+          {canEdit &&
+            templates &&
+            templates.length > 1 &&
+            onQuickTemplateChange && (
+              <div className="relative flex h-8 shrink-0 items-center">
+                <LayoutTemplate
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+                />
+                <select
+                  aria-label="Cambiar plantilla sin LLM"
+                  value={templateId ?? templates[0]?.id ?? ""}
+                  onChange={(event) => onQuickTemplateChange(event.target.value)}
+                  disabled={isGenerating || isAnalyzing || isRerendering}
+                  title="Cambiar plantilla al instante sin usar el LLM"
+                  className="h-8 max-w-[170px] appearance-none rounded-lg border border-input bg-background pr-6 pl-7 text-xs text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
+                >
+                  {templates.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                />
+              </div>
+            )}
           {onEdit && (
             <Button
               type="button"

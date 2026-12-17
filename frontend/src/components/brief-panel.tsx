@@ -44,6 +44,7 @@ import type {
   CvSchemaId,
   CvSchemaPreset,
   CvSectionKey,
+  CvTemplateOption,
   ProfileSummary,
   SampleJob,
 } from "@/types/cv-agent";
@@ -78,6 +79,9 @@ interface BriefPanelProps {
   recommendedSchema?: CvSchemaId | null;
   onApplyRecommendedSchema?: (id: CvSchemaId) => void;
   onSchemaChange: (id: CvSchemaId) => void;
+  templates: CvTemplateOption[];
+  templateId: string;
+  onTemplateChange: (nextId: string) => void;
   onToggleSection: (key: CvSectionKey) => void;
   onIncludeTechLinksChange: (value: boolean) => void;
   useJudge: boolean;
@@ -207,6 +211,9 @@ export function BriefPanel({
   recommendedSchema = null,
   onApplyRecommendedSchema,
   onSchemaChange,
+  templates,
+  templateId,
+  onTemplateChange,
   onToggleSection,
   onIncludeTechLinksChange,
   useJudge,
@@ -240,6 +247,8 @@ export function BriefPanel({
 
   const activeSchema =
     schemas.find((item) => item.id === schemaId) ?? schemas[0];
+  const activeTemplate =
+    templates.find((item) => item.id === templateId) ?? templates[0];
   const availableSections = activeSchema?.available_sections ?? [];
   const suggestedSchemaPreset =
     recommendedSchema && recommendedSchema !== schemaId
@@ -399,6 +408,46 @@ export function BriefPanel({
               <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             </div>
           </div>
+        </div>
+
+        <div className="mt-2.5 min-w-0">
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label
+              htmlFor="template-select"
+              className="block text-[11px] font-medium text-muted-foreground"
+            >
+              Plantilla
+            </label>
+            {activeTemplate?.package && (
+              <Badge
+                variant="secondary"
+                className="max-w-[26ch] truncate rounded-md px-1.5 py-0 font-mono text-[10px] font-normal text-muted-foreground"
+              >
+                {activeTemplate.package}
+              </Badge>
+            )}
+          </div>
+          <div className="relative">
+            <select
+              id="template-select"
+              value={templateId}
+              onChange={(event) => onTemplateChange(event.target.value)}
+              disabled={busy || templates.length === 0}
+              className="h-9 w-full appearance-none rounded-lg border border-input bg-background pr-7 pl-2.5 text-xs text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
+            >
+              {templates.map((tpl) => (
+                <option key={tpl.id} value={tpl.id}>
+                  {tpl.name} · {tpl.style}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          </div>
+          {activeTemplate?.description && (
+            <p className="mt-1 truncate text-[11px] text-muted-foreground">
+              {activeTemplate.description}
+            </p>
+          )}
         </div>
 
         {suggestedSchemaPreset && onApplyRecommendedSchema && (

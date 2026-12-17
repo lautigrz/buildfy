@@ -94,6 +94,22 @@ export interface SchemasResponse {
   error?: string;
 }
 
+export interface CvTemplateOption {
+  id: string;
+  name: string;
+  package: string;
+  file: string;
+  description: string;
+  style: string;
+  default: boolean;
+}
+
+export interface TemplatesResponse {
+  ok: boolean;
+  templates: CvTemplateOption[];
+  error?: string;
+}
+
 export interface CvResultSchema {
   id: CvSchemaId;
   name: string;
@@ -412,6 +428,7 @@ export interface CvResult {
   candidate_name: string;
   lang: "es" | "en";
   schema?: CvResultSchema | null;
+  template?: string | null;
   company?: CompanyInfo | null;
   job_analysis?: JobAnalysis | null;
   match_report?: MatchReport | null;
@@ -732,6 +749,7 @@ export interface RerenderPayload {
   schema?: CvSchemaId;
   sections?: CvSectionKey[];
   includeTechLinks?: boolean;
+  template?: string;
   company?: CompanyInfo | null;
   baseResult?: Pick<CvResult, "job_analysis" | "match_report" | "cv">;
 }
@@ -747,6 +765,7 @@ export interface CvAgentApi {
   ) => Promise<ImportDraftResponse>;
   runDoctor: () => Promise<DoctorReport>;
   listSchemas?: () => Promise<SchemasResponse>;
+  listTemplates?: () => Promise<TemplatesResponse>;
   importProfile: () => Promise<ImportProfileResponse>;
   analyze: (payload: AnalyzePayload) => Promise<AnalyzeResponse>;
   generate: (payload: {
@@ -764,6 +783,7 @@ export interface CvAgentApi {
     schema?: CvSchemaId;
     sections?: CvSectionKey[];
     includeTechLinks?: boolean;
+    template?: string;
     useJudge?: boolean;
     autoRepair?: boolean;
   }) => Promise<GenerateResponse>;

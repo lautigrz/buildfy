@@ -15,6 +15,7 @@ from src.profiles import PROJECT_ROOT, ProfileStoreError, list_profiles
 from src.providers import detect_ollama_models, ollama_base_url, provider_catalog
 from src.render import typst_available
 from src.schema import Profile
+from src.templates import list_templates
 
 
 def _check_python() -> dict[str, Any]:
@@ -179,16 +180,23 @@ def _check_profiles(root: Path) -> dict[str, Any]:
 
 def _check_template(root: Path) -> dict[str, Any]:
     template_path = root / "templates" / "cv.typ"
+    available = list_templates(root)
     if template_path.is_file():
+        ids = ", ".join(entry.id for entry in available)
+        detail = (
+            f"{len(available)} plantilla(s) Typst disponible(s) ({ids})."
+            if available
+            else f"Plantilla encontrada en {template_path.as_posix()}."
+        )
         return {
             "id": "template",
-            "label": "Plantilla Typst",
+            "label": "Plantillas Typst",
             "status": "ok",
-            "detail": f"Plantilla encontrada en {template_path.as_posix()}.",
+            "detail": detail,
         }
     return {
         "id": "template",
-        "label": "Plantilla Typst",
+        "label": "Plantillas Typst",
         "status": "error",
         "detail": f"Falta la plantilla requerida: {template_path.as_posix()}.",
     }
