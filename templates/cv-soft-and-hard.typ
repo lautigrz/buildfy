@@ -89,7 +89,7 @@
 
 #set page(paper: "a4", margin: (x: margin-x, y: margin-y))
 #set text(
-  font: ("Liberation Sans", "DejaVu Sans", "Segoe UI", "Arial"),
+  font: ("Libertinus Serif", "New Computer Modern", "Liberation Serif", "DejaVu Serif"),
   size: body-size,
   lang: data.lang,
   ligatures: false,

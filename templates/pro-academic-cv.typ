@@ -104,7 +104,7 @@
 #show: resume.with(
   margin: (left: margin-x, right: margin-x, top: margin-y, bottom: margin-y),
   font-settings: (
-    font-family: ("Liberation Serif", "DejaVu Serif", "Georgia", "Times New Roman"),
+    font-family: ("Palatino", "Palatino Linotype", "Libertinus Serif", "Georgia", "Times New Roman"),
     font-size: body-size,
     author-font-size: body-size * 2.0,
     lang: data.lang,

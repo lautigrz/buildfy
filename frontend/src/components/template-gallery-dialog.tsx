@@ -33,7 +33,7 @@ interface TemplateGalleryDialogProps {
 }
 
 const MIN_ZOOM = 75;
-const MAX_ZOOM = 250;
+const MAX_ZOOM = 125;
 const ZOOM_STEP = 25;
 const BASE_WIDTH_PX = 680;
 
@@ -109,9 +109,9 @@ export function TemplateGalleryDialog({
   }, []);
 
   const toggleClickZoom = () => {
-    if (zoomMode === "fit" || zoomPercent < 150) {
+    if (zoomMode === "fit" || zoomPercent < MAX_ZOOM) {
       setZoomMode("manual");
-      setZoomPercent(175);
+      setZoomPercent(MAX_ZOOM);
     } else {
       resetFit();
     }
@@ -252,13 +252,13 @@ export function TemplateGalleryDialog({
                     type="button"
                     onClick={toggleClickZoom}
                     aria-label={
-                      zoomMode === "fit" || zoomPercent < 150
+                      zoomMode === "fit" || zoomPercent < MAX_ZOOM
                         ? `Acercar vista previa de ${expandedTemplate.name}`
                         : `Ajustar vista previa de ${expandedTemplate.name}`
                     }
                     className={cn(
                       "block shrink-0 overflow-hidden rounded-lg border border-border bg-white shadow-md outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      zoomMode === "fit" || zoomPercent < 150
+                      zoomMode === "fit" || zoomPercent < MAX_ZOOM
                         ? "cursor-zoom-in"
                         : "cursor-zoom-out",
                     )}

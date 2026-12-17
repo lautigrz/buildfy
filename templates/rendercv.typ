@@ -84,7 +84,7 @@
   data.personal.at("availability", default: none)
 }
 
-#let safe-sans = ("Liberation Sans", "DejaVu Sans", "Segoe UI", "Arial")
+#let rendercv-serif = ("XCharter", "Libertinus Serif", "New Computer Modern", "Georgia")
 
 #show: rendercv.with(
   name: safe(data.personal.name),
@@ -106,11 +106,11 @@
   typography-line-spacing: leading,
   typography-alignment: "justified",
   typography-date-and-location-column-alignment: right,
-  typography-font-family-body: safe-sans,
-  typography-font-family-name: safe-sans,
-  typography-font-family-headline: safe-sans,
-  typography-font-family-connections: safe-sans,
-  typography-font-family-section-titles: safe-sans,
+  typography-font-family-body: rendercv-serif,
+  typography-font-family-name: rendercv-serif,
+  typography-font-family-headline: rendercv-serif,
+  typography-font-family-connections: rendercv-serif,
+  typography-font-family-section-titles: rendercv-serif,
   typography-font-size-body: body-size,
   typography-font-size-name: body-size * 2.1,
   typography-font-size-headline: body-size,
