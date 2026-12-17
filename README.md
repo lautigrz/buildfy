@@ -12,7 +12,7 @@ Adaptar un CV manualmente para cada aviso lleva tiempo y suele romper el formato
 
 - **Múltiples perfiles y esquemas:** usá el mismo perfil (o varios JSON en `data/profiles/`) para postularte tanto a puestos **IT** (con proyectos, stack técnico y links a GitHub/Portfolio) como a puestos **fuera de IT** (*General / Primer empleo*: comercio, logística, reposición, atención al cliente, administración), ocultando secciones irrelevantes y adaptando títulos y tono.
 - **Secciones activables a medida:** elegí qué secciones incluir en cada generación (`Resumen`, `Experiencia`, `Proyectos`, `Habilidades`, `Educación`, `Certificaciones / Cursos`, `Idiomas`, `Referencias`) y si mostrar links técnicos.
-- **Diseño limpio en 1 página A4:** compila con **Typst** (adaptación vendorizada de `silver-dev-cv` 1.0.2, sin tablas ni columnas complejas que confundan a los ATS) y ajusta automáticamente tipografía/márgenes o recorta contenido secundario para no pasar de una página.
+- **Diseño limpio en 1 página A4 con múltiples plantillas:** compila con **Typst** usando 6 plantillas oficiales vendorizadas de Typst Universe (`silver-dev-cv`, `basic-resume`, `modern-cv`, `rendercv`, `cv-soft-and-hard` y `pro-academic-cv`), todas optimizadas para pasar el chequeo ATS en una sola columna y ajustar automáticamente tipografía/márgenes o recortar contenido secundario para no superar una página.
 - **Evaluación en dos capas (Chequeo técnico + Juez ATS):**
   1. **Chequeo técnico determinístico (`src/ats.py`)**: valida texto extraíble, longitud de 1 página, contacto y orden de secciones.
   2. **Juez ATS independiente (`src/judge.py`)**: una segunda llamada al LLM evalúa **únicamente el texto extraído del PDF final** frente a la descripción original del puesto, clasifica requisitos **excluyentes** vs. **deseables**, aplica topes estrictos si falta un excluyente y entrega recomendaciones accionables.
@@ -60,8 +60,9 @@ flowchart LR
    - **Privacidad PII hacia LLMs (`src/privacy.py`):** antes de enviar el perfil o el texto extraído del PDF a cualquier LLM, se reemplazan automáticamente nombre (`[CANDIDATO]`), email (`[EMAIL]`), teléfono (`[TELEFONO]`), links personales (`linkedin`, `github`, `portfolio`) y contactos de referencias (`[REFERENCIA]`, `[CONTACTO]`). Los datos reales se inyectan únicamente al renderizar el PDF final con Typst.
    - `tailor.py` construye prompts dinámicos según el esquema y las secciones habilitadas, valida con Pydantic v2 y ejecuta `validate_against_profile` para rechazar cualquier dato inventado, porcentaje no respaldado, estudio finalizado en presente o adjetivo de relleno. Si el modelo omite links de proyectos o certificaciones presentes en el perfil, los restaura automáticamente.
    - `company.py` (opcional) descarga el sitio oficial de la empresa indicada para orientar únicamente el ángulo del resumen, sin agregar hechos al candidato.
-3. **Renderizado a 1 página (`src/render.py`, `templates/cv.typ`)**
-   - Escribe `data.json` + plantilla en un directorio temporal y compila con el paquete Python `typst` (fallback al CLI `typst`) usando `@preview/silver-dev-cv:1.0.2` vendorizado en `templates/vendor/typst/packages`.
+3. **Renderizado a 1 página y catálogo de plantillas (`src/render.py`, `src/templates.py`, `templates/*.typ`)**
+   - `src/templates.py` centraliza el catálogo de 6 plantillas Typst oficiales vendorizadas en `templates/vendor/typst/packages`: `silver-dev-cv` (por defecto, `templates/cv.typ`), `basic-resume`, `modern-cv`, `rendercv`, `cv-soft-and-hard` y `pro-academic-cv`. Se seleccionan con `--template <id|ruta>` en CLI o vía `GET /api/templates` y el parámetro `template` en `src/server.py`.
+   - Escribe `data.json` + plantilla en un directorio temporal y compila con el paquete Python `typst` (fallback al CLI `typst`).
    - `render_cv_single_page` compacta layout y recorta gradualmente secciones secundarias si supera 1 página A4.
 4. **Verificación ATS, Juez y Feedback (`src/ats.py`, `src/judge.py`, `src/feedback.py`)**
    - `ats.py` extrae el texto real del PDF (`pdftotext` o `pypdf`) y verifica legibilidad, longitud, contacto y orden de secciones según el esquema activo.
@@ -90,11 +91,17 @@ buildfy/
 │   ├── general-bajo-encaje.txt
 │   └── general-muy-bajo-encaje.txt
 ├── templates/
-│   ├── cv.typ                        # plantilla Typst dinámica (1 página A4)
-│   └── vendor/typst/packages/        # silver-dev-cv 1.0.2 vendorizado
+│   ├── cv.typ                        # plantilla por defecto (silver-dev-cv)
+│   ├── basic-resume.typ              # wrapper basic-resume (Jake's Resume)
+│   ├── modern-cv.typ                 # wrapper modern-cv (Awesome CV)
+│   ├── rendercv.typ                  # wrapper rendercv (Ingeniería)
+│   ├── cv-soft-and-hard.typ          # wrapper cv-soft-and-hard (Habilidades)
+│   ├── pro-academic-cv.typ           # wrapper pro-academic-cv (Académica)
+│   └── vendor/typst/packages/        # paquetes Typst Universe vendorizados
 ├── src/
 │   ├── main.py                       # CLI principal
-│   ├── server.py                     # servidor HTTP/SSE local para modo navegador
+│   ├── server.py                     # servidor HTTP/SSE local (incluye GET /api/templates)
+│   ├── templates.py                  # catálogo y resolución de plantillas Typst
 │   ├── cv_schemas.py                 # presets de esquemas (it, general) y secciones
 │   ├── schema.py                     # modelos Pydantic (Profile, TailoredCV, etc.)
 │   ├── profiles.py                   # descubrimiento, resolución e importación
@@ -203,7 +210,7 @@ python -m src.main --job jobs/general-alto-encaje.txt --out output/cv-custom.pdf
   --sections summary,experience,skills,education,languages --no-tech-links --no-judge
 ```
 
-Flags principales: `--job`, `--out`, `--profile`, `--schema {it,general}`, `--sections`, `--tech-links` / `--no-tech-links`, `--lang {es,en}`, `--company`, `--company-url`, `--provider`, `--model`, `--analysis-provider`, `--analysis-model`, `--judge` / `--no-judge`, `--judge-provider`, `--judge-model`, `--keep-json`, `--progress`, `--result-json`.
+Flags principales: `--job`, `--out`, `--profile`, `--template <id|ruta>`, `--schema {it,general}`, `--sections`, `--tech-links` / `--no-tech-links`, `--lang {es,en}`, `--company`, `--company-url`, `--provider`, `--model`, `--analysis-provider`, `--analysis-model`, `--judge` / `--no-judge`, `--judge-provider`, `--judge-model`, `--keep-json`, `--progress`, `--result-json`.
 
 Códigos de salida: `0` = ATS técnico pass, `1` = PDF generado con observaciones ATS, `2` = error de pipeline.
 

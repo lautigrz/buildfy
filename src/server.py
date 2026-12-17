@@ -40,6 +40,7 @@ from src.profiles import (
 )
 from src.providers import provider_catalog
 from src.samples import load_sample_text, samples_as_dicts
+from src.templates import templates_as_dicts
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
@@ -232,6 +233,10 @@ class CvAgentHandler(BaseHTTPRequestHandler):
 
         if path == "/api/schemas":
             _send_json(self, HTTPStatus.OK, {"ok": True, "schemas": schemas_as_dicts()})
+            return
+
+        if path == "/api/templates":
+            _send_json(self, HTTPStatus.OK, {"ok": True, "templates": templates_as_dicts()})
             return
 
         if path == "/api/samples":
@@ -614,6 +619,8 @@ class CvAgentHandler(BaseHTTPRequestHandler):
             if body.get("lang") in ("es", "en"):
                 cmd.extend(["--lang", str(body["lang"])])
             _append_schema_and_profile_flags(cmd, body)
+            if str(body.get("template") or "").strip():
+                cmd.extend(["--template", str(body["template"]).strip()])
             if isinstance(body.get("useJudge"), bool):
                 cmd.append("--judge" if body["useJudge"] else "--no-judge")
             if isinstance(body.get("autoRepair"), bool):
@@ -727,6 +734,8 @@ class CvAgentHandler(BaseHTTPRequestHandler):
                 "--progress",
             ]
             _append_schema_and_profile_flags(cmd, body)
+            if str(body.get("template") or "").strip():
+                cmd.extend(["--template", str(body["template"]).strip()])
             if company_file is not None:
                 cmd.extend(["--company-json", str(company_file)])
             if base_result_file is not None:

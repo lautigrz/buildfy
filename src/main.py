@@ -56,11 +56,13 @@ from src.rerender import (
 )
 from src.schema import CompanyBrief, Profile, TailoredCV, TraceabilityReport
 from src.tailor import TailorError, filter_keywords_to_cv, tailor_cv
+from src.templates import DEFAULT_TEMPLATE_ID, TEMPLATES, resolve_template
 
 _DEFAULT_TAILOR_CV = tailor_cv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_TEMPLATE = PROJECT_ROOT / "templates" / "cv.typ"
+TEMPLATE_IDS: tuple[str, ...] = tuple(entry.id for entry in TEMPLATES)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -106,9 +108,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--template",
-        type=Path,
-        default=DEFAULT_TEMPLATE,
-        help=f"Plantilla Typst (default: {DEFAULT_TEMPLATE}).",
+        type=str,
+        default=None,
+        help=(
+            f"Plantilla Typst: ID ({', '.join(TEMPLATE_IDS)}) o ruta a un archivo .typ "
+            f"(default: {DEFAULT_TEMPLATE_ID})."
+        ),
     )
     parser.add_argument(
         "--lang",
@@ -767,6 +772,7 @@ def _write_result(
     auto_repair_attempts: int = 0,
     resolved_issues: Sequence[AuditIssue] = (),
     manual_edit: dict[str, Any] | None = None,
+    template_id: str | None = None,
 ) -> None:
     primary_score = (
         judgment.score
@@ -781,6 +787,7 @@ def _write_result(
         "json_path": str(json_path.resolve()) if json_path is not None else None,
         "candidate_name": profile.personal.name,
         "lang": cv.lang,
+        "template": template_id,
         "cv": cv.model_dump(mode="json"),
         "manual_edit": manual_edit,
         "schema": schema.to_result_dict() if schema is not None else None,
@@ -956,9 +963,12 @@ def _build_rerender_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--template",
-        type=Path,
-        default=DEFAULT_TEMPLATE,
-        help=f"Plantilla Typst (default: {DEFAULT_TEMPLATE}).",
+        type=str,
+        default=None,
+        help=(
+            f"Plantilla Typst: ID ({', '.join(TEMPLATE_IDS)}) o ruta a un archivo .typ "
+            f"(default: {DEFAULT_TEMPLATE_ID})."
+        ),
     )
     parser.add_argument(
         "--schema",
@@ -1034,6 +1044,7 @@ def _run_rerender_command(argv: Sequence[str]) -> int:
         _emit_progress(args.progress, "loading", "Leyendo el CV editado")
         profile = _load_profile(resolve_profile(args.profile))
         job_description = _load_job(args.job)
+        template_path, template_entry = resolve_template(args.template)
         schema = resolve_schema(
             args.schema,
             parse_sections_arg(args.sections),
@@ -1101,7 +1112,7 @@ def _run_rerender_command(argv: Sequence[str]) -> int:
         fit = render_cv_single_page(
             build_payload(profile, cv, schema=schema),
             args.out,
-            args.template,
+            template_path,
         )
         rendered_cv = TailoredCV.model_validate(
             {
@@ -1187,6 +1198,7 @@ def _run_rerender_command(argv: Sequence[str]) -> int:
             traceability=traceability,
             audit_report=None,
             manual_edit=manual_edit,
+            template_id=template_entry.id if template_entry is not None else None,
         )
     _emit_progress(args.progress, "done", "PDF editado recompilado y verificado")
     _print_result(args.out, rendered_cv, report, json_path)
@@ -1288,6 +1300,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         assert args.out is not None
+        template_path, template_entry = resolve_template(args.template)
         schema = resolve_schema(
             args.schema,
             parse_sections_arg(args.sections),
@@ -1327,7 +1340,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 job_description=job_description,
                 profile=profile,
                 out_path=args.out,
-                template_path=args.template,
+                template_path=template_path,
                 schema=schema,
                 company=company,
                 tailor_kwargs=tailor_kwargs,
@@ -1419,7 +1432,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         job_description=job_description,
                         profile=profile,
                         out_path=args.out,
-                        template_path=args.template,
+                        template_path=template_path,
                         schema=schema,
                         company=company,
                         tailor_kwargs=tailor_kwargs,
@@ -1532,6 +1545,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             auto_repaired=auto_repaired,
             auto_repair_attempts=auto_repair_attempts,
             resolved_issues=resolved_issues,
+            template_id=template_entry.id if template_entry is not None else None,
         )
     _emit_progress(args.progress, "done", "PDF generado y verificado")
     _print_result(
