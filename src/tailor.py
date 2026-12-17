@@ -64,8 +64,14 @@ Reglas de redacción:
   recortalo y priorizá, no lo copies completo.
 - El resumen debe ser una síntesis de `summary_base` de entre 3 y 5 líneas
   (540 caracteres como máximo) que combine cualidades respaldadas por el perfil
-  con la experiencia laboral concreta. Contá los caracteres antes de responder:
-  si te pasás, quitá detalles secundarios y conservá las keywords del puesto.
+  con el enfoque profesional general. Priorizá conceptos generales de rol,
+  área y propuesta de valor en el resumen, y reservá el detalle de herramientas
+  y tecnologías específicas para Experiencia, Proyectos y Habilidades. Contá
+  los caracteres antes de responder: si te pasás, quitá detalles secundarios.
+- En la sección de Habilidades (`skills`), priorizá herramientas, tecnologías y
+  competencias que aparezcan demostradas en las experiencias o proyectos
+  incluidos en este CV (para que los bullets avalen su uso real), siempre
+  respaldadas por el perfil.
 - Cada bullet debe empezar con un verbo de acción, incluir métricas si existen
   en el perfil y ocupar como máximo 2 líneas. Resumí los logros largos sin
   perder las palabras clave del puesto.
@@ -768,7 +774,7 @@ def _mismatch_variants(cv_value: str | None, allowed: set[str]) -> bool:
 
 MAX_SUMMARY_TERM_REPETITIONS = 2
 MAX_BULLET_TERM_REPETITIONS = 2
-MAX_TOTAL_NARRATIVE_TERM_REPETITIONS = 5
+MAX_TOTAL_NARRATIVE_TERM_REPETITIONS = 7
 MAX_SUMMARY_TERM_DENSITY = 0.10
 MAX_BULLET_TERM_DENSITY = 0.18
 MAX_NARRATIVE_TERM_DENSITY = 0.08
@@ -2104,11 +2110,19 @@ def validate_against_profile(
                 f"título no coincide con el perfil para '{item.company}': '{item.title}'"
             )
             continue
+        both_ongoing = (
+            _date_status(role.end, none_is_ongoing=True) == "ongoing"
+            and _date_status(item.end, none_is_ongoing=True) == "ongoing"
+        )
+        if both_ongoing:
+            item.end = None
         for label, cv_value, profile_value in (
             ("fecha de inicio", item.start, role.start),
             ("fecha de fin", item.end, role.end),
             ("ubicación", item.location, role.location),
         ):
+            if label == "fecha de fin" and both_ongoing:
+                continue
             if _mismatch(cv_value, profile_value):
                 violations.append(
                     f"{label} no coincide con el perfil para '{item.company}': "

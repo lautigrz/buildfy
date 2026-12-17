@@ -1024,3 +1024,102 @@ def test_matcher_rationale_humanizes_internal_ids_and_sanitizes_llm_rationale(
         assert not id_pattern.search(match.rationale), match.rationale
     for detail in result.data.keyword_analysis.details:
         assert not id_pattern.search(detail.rationale), detail.rationale
+
+
+def test_matcher_resolves_cross_language_keywords_with_valid_evidence() -> None:
+    profile = Profile(
+        schema_version=2,
+        personal={"name": "Ana López", "email": "ana@example.com"},
+        summary_base="Desarrolladora backend con experiencia en sistemas de pagos y APIs REST.",
+        experience=[
+            {
+                "id": "exp_1",
+                "company": "Pagos Sur",
+                "title": "Desarrolladora Backend",
+                "start": "2022-01",
+                "end": None,
+                "responsibilities": [
+                    {
+                        "id": "resp_1",
+                        "text": "Diseñé APIs REST y pasarela de pagos con PostgreSQL.",
+                        "tags": ["PostgreSQL"],
+                    }
+                ],
+                "achievements": [],
+            }
+        ],
+        skill_entries=[
+            {
+                "id": "skill_pg",
+                "name": "PostgreSQL",
+                "category": "databases",
+                "proficiency": "proven",
+                "evidence_ids": ["resp_1"],
+            }
+        ],
+    )
+    job = JobAnalysis(
+        role_title="Backend Engineer",
+        work_area="Software Engineering",
+        seniority="Mid",
+        detected_lang="en",
+        recommended_schema="it",
+        requirements=[
+            JobRequirement(
+                id="req_pg",
+                text="Experience with PostgreSQL",
+                category="databases",
+                priority="must_have",
+                canonical_terms=["PostgreSQL"],
+            )
+        ],
+        ats_keywords=["PostgreSQL", "REST APIs", "payments", "Kubernetes"],
+    )
+
+    class CrossLangClient:
+        name = "stub"
+
+        def __init__(self) -> None:
+            self.calls: list[dict] = []
+
+        def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "resolutions": [],
+                "keyword_resolutions": [
+                    {
+                        "keyword": "REST APIs",
+                        "category": "equivalent",
+                        "evidence_ids": ["resp_1"],
+                        "matched_terms": ["APIs REST"],
+                        "rationale": "El perfil demuestra diseño de APIs REST.",
+                    },
+                    {
+                        "keyword": "payments",
+                        "category": "equivalent",
+                        "evidence_ids": ["resp_1"],
+                        "matched_terms": ["pasarela de pagos"],
+                        "rationale": "Experiencia con pasarela de pagos.",
+                    },
+                    {
+                        "keyword": "Kubernetes",
+                        "category": "equivalent",
+                        "evidence_ids": ["id_inexistente"],
+                        "matched_terms": ["Kubernetes"],
+                        "rationale": "Debe ignorarse por evidence_id inexistente.",
+                    },
+                ],
+            }
+
+    client = CrossLangClient()
+    result = match_profile_to_job(job, profile, client=client, use_cache=False)
+    ka = result.data.keyword_analysis
+
+    assert len(client.calls) == 1
+    assert "unresolved_keywords" in client.calls[0]["user_prompt"]
+    assert "PostgreSQL" in ka.exact
+    assert "REST APIs" in ka.equivalent
+    assert "payments" in ka.equivalent
+    assert "Kubernetes" in ka.missing
+    assert "REST APIs" not in ka.missing
+    assert "payments" not in ka.missing
