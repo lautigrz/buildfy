@@ -102,6 +102,7 @@ export interface CvTemplateOption {
   description: string;
   style: string;
   default: boolean;
+  preview_url?: string;
 }
 
 export interface TemplatesResponse {

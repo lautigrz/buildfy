@@ -9,15 +9,18 @@ import pytest
 from src import main as cli_main, server
 from src.ats import verify_ats
 from src.main import build_payload
-from src.render import render_cv_single_page, typst_available
+from src.render import render_cv_png, render_cv_single_page, typst_available
 from src.schema import Profile, TailoredCV
 from src.templates import (
     DEFAULT_TEMPLATE_ID,
     TEMPLATES,
     list_templates,
     resolve_template,
+    template_preview_path,
     templates_as_dicts,
 )
+
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 ALL_TEMPLATE_IDS = (
     "silver-dev-cv",
@@ -49,7 +52,9 @@ def test_list_templates_returns_all_six_templates() -> None:
             "description",
             "style",
             "default",
+            "preview_url",
         }
+        assert item["preview_url"] == f"/api/templates/preview?id={item['id']}"
 
 
 def test_resolve_template_by_default_id_path_and_invalid(tmp_path: Path) -> None:
@@ -197,3 +202,68 @@ def test_server_get_api_templates() -> None:
     assert data["ok"] is True
     ids = tuple(item["id"] for item in data["templates"])
     assert ids == ALL_TEMPLATE_IDS
+    for item in data["templates"]:
+        assert item["preview_url"] == f"/api/templates/preview?id={item['id']}"
+
+
+def test_template_preview_pngs_exist_and_are_valid() -> None:
+    for template_id in ALL_TEMPLATE_IDS:
+        preview_path = template_preview_path(template_id)
+        assert preview_path.is_file(), f"Falta preview PNG para '{template_id}'"
+        raw = preview_path.read_bytes()
+        assert len(raw) > 10_000, f"Preview PNG demasiado chico para '{template_id}'"
+        assert raw.startswith(PNG_MAGIC), f"Cabecera PNG inválida para '{template_id}'"
+
+
+def test_template_preview_path_rejects_invalid_and_traversal() -> None:
+    assert template_preview_path("MODERN-CV").name == "modern-cv.png"
+    for bad_id in ("", "inexistente", "../etc", "..\\templates\\cv.typ"):
+        with pytest.raises(ValueError):
+            template_preview_path(bad_id)
+
+
+@pytest.mark.skipif(not typst_available(), reason="Typst no está instalado")
+def test_render_cv_png_creates_valid_png(
+    tmp_path: Path,
+    payload: dict,
+) -> None:
+    template_path, _ = resolve_template("silver-dev-cv")
+    out_png = tmp_path / "preview.png"
+    result = render_cv_png(payload, out_png, template_path, ppi=96.0)
+    assert result == out_png
+    assert out_png.is_file()
+    raw = out_png.read_bytes()
+    assert raw.startswith(PNG_MAGIC)
+    assert len(raw) > 10_000
+
+
+def _invoke_server_get(path: str) -> tuple[int, dict[str, str], bytes]:
+    captured_status: list[int] = []
+    captured_headers: dict[str, str] = {}
+    handler = server.CvAgentHandler.__new__(server.CvAgentHandler)
+    handler.path = path
+    handler.wfile = io.BytesIO()
+    handler.send_response = lambda code, *args, **kwargs: captured_status.append(int(code))  # type: ignore[method-assign]
+    handler.send_header = lambda key, val, *args, **kwargs: captured_headers.__setitem__(key.lower(), str(val))  # type: ignore[method-assign]
+    handler.end_headers = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    handler.do_GET()
+    assert len(captured_status) == 1
+    return captured_status[0], captured_headers, handler.wfile.getvalue()
+
+
+def test_server_get_api_templates_preview() -> None:
+    status, headers, body = _invoke_server_get("/api/templates/preview?id=modern-cv")
+    assert status == 200
+    assert headers["content-type"] == "image/png"
+    assert headers["cache-control"] == "public, max-age=3600"
+    assert int(headers["content-length"]) == len(body)
+    assert body.startswith(PNG_MAGIC)
+
+    for bad_query in ("id=inexistente", "id=../etc", ""):
+        err_status, err_headers, err_body = _invoke_server_get(
+            f"/api/templates/preview?{bad_query}"
+        )
+        assert err_status == 404
+        assert "application/json" in err_headers["content-type"]
+        err_payload = json.loads(err_body.decode("utf-8"))
+        assert err_payload["ok"] is False

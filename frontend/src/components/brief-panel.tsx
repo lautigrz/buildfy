@@ -7,6 +7,7 @@ import {
   Eraser,
   FilePlus2,
   FileText,
+  LayoutGrid,
   Loader2,
   Pencil,
   Plus,
@@ -82,6 +83,7 @@ interface BriefPanelProps {
   templates: CvTemplateOption[];
   templateId: string;
   onTemplateChange: (nextId: string) => void;
+  onOpenTemplateGallery?: () => void;
   onToggleSection: (key: CvSectionKey) => void;
   onIncludeTechLinksChange: (value: boolean) => void;
   useJudge: boolean;
@@ -214,6 +216,7 @@ export function BriefPanel({
   templates,
   templateId,
   onTemplateChange,
+  onOpenTemplateGallery,
   onToggleSection,
   onIncludeTechLinksChange,
   useJudge,
@@ -418,14 +421,29 @@ export function BriefPanel({
             >
               Plantilla
             </label>
-            {activeTemplate?.package && (
-              <Badge
-                variant="secondary"
-                className="max-w-[26ch] truncate rounded-md px-1.5 py-0 font-mono text-[10px] font-normal text-muted-foreground"
-              >
-                {activeTemplate.package}
-              </Badge>
-            )}
+            <div className="flex min-w-0 items-center gap-1.5">
+              {activeTemplate?.package && (
+                <Badge
+                  variant="secondary"
+                  className="hidden max-w-[24ch] truncate rounded-md px-1.5 py-0 font-mono text-[10px] font-normal text-muted-foreground sm:inline-flex"
+                >
+                  {activeTemplate.package}
+                </Badge>
+              )}
+              {onOpenTemplateGallery && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="btn-press h-6 shrink-0 gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                  onClick={onOpenTemplateGallery}
+                  disabled={busy || templates.length === 0}
+                >
+                  <LayoutGrid className="size-3" />
+                  Ver diseños
+                </Button>
+              )}
+            </div>
           </div>
           <div className="relative">
             <select
