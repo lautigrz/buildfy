@@ -281,13 +281,35 @@ const FALLBACK_TEMPLATES: CvTemplateOption[] = [
   {
     id: "pro-academic-cv",
     name: "Pro Academic",
-    package: "@preview/pro-academic-cv:0.1.0",
+    package: "@preview/pro-academic-cv:0.1.1",
     file: "templates/pro-academic-cv.typ",
     description:
       "Estética editorial y académica, sobria y legible para investigación o docencia.",
     style: "Académica / Editorial",
     default: false,
     preview_url: "/api/templates/preview?id=pro-academic-cv",
+  },
+  {
+    id: "exp-resume",
+    name: "Exp Resume",
+    package: "@preview/exp-resume:0.3.0",
+    file: "templates/exp-resume.typ",
+    description:
+      "Diseño sobrio orientado a experiencia con tipografía serif clásica y énfasis en roles.",
+    style: "Experiencia / Clásica",
+    default: false,
+    preview_url: "/api/templates/preview?id=exp-resume",
+  },
+  {
+    id: "acorn-resume",
+    name: "Acorn Resume",
+    package: "@preview/acorn-resume:0.1.0",
+    file: "templates/acorn-resume.typ",
+    description:
+      "Plantilla limpia sans-serif con títulos en mayúsculas y estructura muy escaneable por ATS.",
+    style: "Limpia / Sans-Serif",
+    default: false,
+    preview_url: "/api/templates/preview?id=acorn-resume",
   },
 ];
 

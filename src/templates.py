@@ -113,6 +113,30 @@ TEMPLATES: tuple[TemplateEntry, ...] = (
         style="Académica / Editorial",
         default=False,
     ),
+    TemplateEntry(
+        id="exp-resume",
+        name="Exp Resume",
+        package="@preview/exp-resume:0.3.0",
+        file="templates/exp-resume.typ",
+        description=(
+            "Diseño sobrio orientado a experiencia con tipografía serif clásica, "
+            "encabezados en versalitas y énfasis en roles y proyectos."
+        ),
+        style="Experiencia / Clásica",
+        default=False,
+    ),
+    TemplateEntry(
+        id="acorn-resume",
+        name="Acorn Resume",
+        package="@preview/acorn-resume:0.1.0",
+        file="templates/acorn-resume.typ",
+        description=(
+            "Plantilla limpia en tipografía sans-serif con títulos en mayúsculas, "
+            "separadores nítidos y estructura muy escaneable por ATS."
+        ),
+        style="Limpia / Sans-Serif",
+        default=False,
+    ),
 )
 
 _TEMPLATES_BY_ID: dict[str, TemplateEntry] = {

@@ -29,19 +29,21 @@ ALL_TEMPLATE_IDS = (
     "rendercv",
     "cv-soft-and-hard",
     "pro-academic-cv",
+    "exp-resume",
+    "acorn-resume",
 )
 
 
-def test_list_templates_returns_all_six_templates() -> None:
+def test_list_templates_returns_all_templates() -> None:
     entries = list_templates()
     ids = tuple(entry.id for entry in entries)
     assert ids == ALL_TEMPLATE_IDS
-    assert len(entries) == len(TEMPLATES) == 6
+    assert len(entries) == len(TEMPLATES) == 8
     defaults = [entry.id for entry in entries if entry.default]
     assert defaults == [DEFAULT_TEMPLATE_ID]
 
     as_dicts = templates_as_dicts()
-    assert len(as_dicts) == 6
+    assert len(as_dicts) == 8
     assert {item["id"] for item in as_dicts} == set(ALL_TEMPLATE_IDS)
     for item in as_dicts:
         assert set(item.keys()) == {
