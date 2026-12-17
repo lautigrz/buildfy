@@ -152,7 +152,17 @@ def list_templates(root: Path | None = None) -> list[TemplateEntry]:
 
 def templates_as_dicts(root: Path | None = None) -> list[dict[str, Any]]:
     """Serializa las plantillas disponibles a diccionarios JSON-friendly."""
-    return [entry.to_dict() for entry in list_templates(root)]
+    base = Path(root) if root is not None else PROJECT_ROOT
+    items: list[dict[str, Any]] = []
+    for entry in list_templates(base):
+        data = entry.to_dict()
+        preview = base / "templates" / "previews" / f"{entry.id}.png"
+        if preview.is_file():
+            data["preview_url"] = (
+                f"/api/templates/preview?id={entry.id}&v={preview.stat().st_mtime_ns}"
+            )
+        items.append(data)
+    return items
 
 
 def _match_entry_by_path(resolved_path: Path, base: Path) -> TemplateEntry | None:

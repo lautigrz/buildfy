@@ -56,7 +56,9 @@ def test_list_templates_returns_all_templates() -> None:
             "default",
             "preview_url",
         }
-        assert item["preview_url"] == f"/api/templates/preview?id={item['id']}"
+        assert item["preview_url"].startswith(
+            f"/api/templates/preview?id={item['id']}"
+        )
 
 
 def test_resolve_template_by_default_id_path_and_invalid(tmp_path: Path) -> None:
@@ -205,7 +207,7 @@ def test_server_get_api_templates() -> None:
     ids = tuple(item["id"] for item in data["templates"])
     assert ids == ALL_TEMPLATE_IDS
     for item in data["templates"]:
-        assert item["preview_url"] == f"/api/templates/preview?id={item['id']}"
+        assert item["preview_url"].startswith(f"/api/templates/preview?id={item['id']}")
 
 
 def test_template_preview_pngs_exist_and_are_valid() -> None:
@@ -257,7 +259,7 @@ def test_server_get_api_templates_preview() -> None:
     status, headers, body = _invoke_server_get("/api/templates/preview?id=modern-cv")
     assert status == 200
     assert headers["content-type"] == "image/png"
-    assert headers["cache-control"] == "public, max-age=3600"
+    assert headers["cache-control"] == "no-cache, no-store, must-revalidate"
     assert int(headers["content-length"]) == len(body)
     assert body.startswith(PNG_MAGIC)
 
