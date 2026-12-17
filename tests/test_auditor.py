@@ -842,3 +842,32 @@ def test_audit_llm_output_deduplicates_and_truncates_recommendations() -> None:
     )
     assert len(parsed.recommendations) == 6
     assert parsed.recommendations[0] == "Recomendación 0"
+
+
+def test_deterministic_audit_treats_ongoing_end_strings_and_none_as_equivalent() -> None:
+    from src.pipeline.auditor import _check_temporal_contradictions
+    from src.profile_normalizer import normalize_profile
+
+    profile = _v2_profile()
+    profile.experience[0].end = "Actualidad"
+    normalized = normalize_profile(profile)
+
+    cv_none_end = _clean_cv()
+    cv_none_end.experience[0].end = None
+    issues_none = _check_temporal_contradictions(cv_none_end, normalized)
+    assert not any(".end" in i.location for i in issues_none)
+
+    cv_present_end = _clean_cv()
+    cv_present_end.experience[0].end = "Present"
+    issues_present = _check_temporal_contradictions(cv_present_end, normalized)
+    assert not any(".end" in i.location for i in issues_present)
+
+    cv_wrong_end = _clean_cv()
+    cv_wrong_end.experience[0].end = "2023-05"
+    issues_wrong = _check_temporal_contradictions(cv_wrong_end, normalized)
+    assert any(
+        i.severity == "critical"
+        and i.category == "contradiction"
+        and "experience[0].end" in i.location
+        for i in issues_wrong
+    )

@@ -1070,12 +1070,22 @@ def _check_temporal_contradictions(
                 )
             )
 
+        role_ongoing = (
+            matched_role.end is None
+            or not str(matched_role.end).strip()
+            or _is_ongoing_value(matched_role.end)
+        )
+        item_ongoing = (
+            item.end is None
+            or not str(item.end).strip()
+            or _is_ongoing_value(item.end)
+        )
         end_contradicts = False
-        if matched_role.end is None or not str(matched_role.end).strip():
-            if item.end is not None and not _is_ongoing_value(item.end):
+        if role_ongoing:
+            if not item_ongoing:
                 end_contradicts = True
         else:
-            if item.end is None or not str(item.end).strip():
+            if item_ongoing:
                 end_contradicts = True
             elif _normalize(item.end) != _normalize(matched_role.end):
                 end_contradicts = True

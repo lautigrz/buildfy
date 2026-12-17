@@ -26,6 +26,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { base64ToBytes, downloadPdf } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
 import type {
+  AtsJudgment,
+  AuditReport,
   CompanyInfo,
   ConfigResponse,
   CvLanguageOption,
@@ -323,6 +325,8 @@ interface GenerationContext {
   company: CompanyInfo | null;
   jobAnalysis: JobAnalysis | null;
   matchReport: MatchReport | null;
+  audit: AuditReport | null;
+  judge: AtsJudgment | null;
 }
 
 export default function App() {
@@ -941,6 +945,8 @@ export default function App() {
         company: response.result?.company ?? null,
         jobAnalysis: response.result?.job_analysis ?? null,
         matchReport: response.result?.match_report ?? null,
+        audit: response.result?.audit ?? null,
+        judge: response.result?.judge ?? null,
       });
 
       setStatus("success");
@@ -1055,7 +1061,9 @@ export default function App() {
           baseResult: {
             job_analysis: generationContext.jobAnalysis ?? undefined,
             match_report: generationContext.matchReport ?? undefined,
-            cv: originalCv ?? undefined,
+            cv: originalCv ? normalizeDraftForSubmit(originalCv) : undefined,
+            audit: generationContext.audit ?? undefined,
+            judge: generationContext.judge ?? undefined,
           },
         });
 

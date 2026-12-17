@@ -283,3 +283,137 @@ def test_server_post_rerender_validates_body_and_preserves_preview_on_failure(
         assert '"ok": false' in sse_text
     finally:
         server._cleanup_pending_pdf()
+
+
+@pytest.mark.skipif(not typst_available(), reason="Typst no está instalado")
+def test_rerender_template_switch_preserves_audit_and_judge(
+    profile_path: Path,
+    job_path: Path,
+    tailored_cv: TailoredCV,
+    tmp_path: Path,
+) -> None:
+    cv_data = tailored_cv.model_dump(mode="json")
+    base_audit = {
+        "evaluated": True,
+        "document_ats_score": 88,
+        "passed": True,
+        "issues": [],
+        "caps_applied": [],
+        "summary": "CV consistente y trazable.",
+        "recommendations": [],
+        "provider": "stub",
+        "model": "stub-model",
+        "cached": False,
+        "error": None,
+    }
+    base_judge = {
+        "evaluated": True,
+        "score": 84,
+        "verdict": "alto",
+        "rubric": {
+            "must_have_score": 34,
+            "experience_score": 22,
+            "skills_keywords_score": 18,
+            "clarity_fit_score": 10,
+        },
+        "must_have": [],
+        "nice_to_have": [],
+        "matched_keywords": ["Python"],
+        "missing_keywords": [],
+        "summary": "Buen ajuste ATS.",
+        "recommendations": [],
+        "provider": "stub",
+        "model": "stub-model",
+        "error": None,
+    }
+    base_result_path = tmp_path / "base_result.json"
+    base_result_path.write_text(
+        json.dumps(
+            {
+                "cv": cv_data,
+                "audit": base_audit,
+                "judge": base_judge,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    cv_json_path = tmp_path / "unchanged_cv.json"
+    cv_json_path.write_text(
+        json.dumps(cv_data, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    out_pdf = tmp_path / "template_switch.pdf"
+    result_path = tmp_path / "result_template_switch.json"
+
+    code = main(
+        [
+            "rerender",
+            "--cv",
+            str(cv_json_path),
+            "--job",
+            str(job_path),
+            "--out",
+            str(out_pdf),
+            "--profile",
+            str(profile_path),
+            "--template",
+            "modern-cv",
+            "--base-result",
+            str(base_result_path),
+            "--result-json",
+            str(result_path),
+        ]
+    )
+
+    assert code in (0, 1)
+    assert out_pdf.is_file()
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    assert result["template"] == "modern-cv"
+    assert result["audit"] is not None
+    assert result["audit"]["document_ats_score"] == 88
+    assert result["judge"] is not None
+    assert result["judge"]["score"] == 84
+    assert result["ats_score"] == 84
+    assert result["manual_edit"]["edited"] is False
+    assert result["manual_edit"]["llm_called"] is False
+
+    # Al editar contenido real, auditoría y juez deben limpiarse
+    edited_data = dict(cv_data)
+    edited_data["summary"] = (
+        "Ingeniera Backend con experiencia en Python, FastAPI y APIs REST escalables."
+    )
+    edited_cv_path = tmp_path / "edited_cv.json"
+    edited_cv_path.write_text(
+        json.dumps(edited_data, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    edited_result_path = tmp_path / "result_edited.json"
+
+    code_edit = main(
+        [
+            "rerender",
+            "--cv",
+            str(edited_cv_path),
+            "--job",
+            str(job_path),
+            "--out",
+            str(tmp_path / "edited.pdf"),
+            "--profile",
+            str(profile_path),
+            "--template",
+            "modern-cv",
+            "--base-result",
+            str(base_result_path),
+            "--result-json",
+            str(edited_result_path),
+        ]
+    )
+
+    assert code_edit in (0, 1)
+    edited_result = json.loads(edited_result_path.read_text(encoding="utf-8"))
+    assert edited_result["audit"] is None
+    assert edited_result["judge"] is None
+    assert edited_result["manual_edit"]["edited"] is True
