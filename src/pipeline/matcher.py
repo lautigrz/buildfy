@@ -85,7 +85,12 @@ Reglas estrictas:
   - `"related_non_equivalent"`: el perfil posee algo del mismo ecosistema general pero NO equivalente al requisito (por ejemplo, AWS cuando piden GCP, MySQL cuando piden Snowflake, Docker cuando piden Kubernetes). No habilita reclamar el requisito faltante.
   - `"missing"`: no existe respaldo ni relación suficiente en el perfil.
 - En el campo `rationale`, redactá una explicación breve y legible para humanos usando los nombres de tecnologías, proyectos o experiencias del perfil. NUNCA incluyas IDs internos (`skill_*`, `proj_*`, `ach_*`, `resp_*`, `exp_*`, `edu_*`, `cert_*`, `lang_*`, `ref_*`, `req_*`); los IDs deben ir únicamente en `matched_source_ids` y `requirement_id`.
-- Devolvé `resolutions` usando exactamente el `requirement_id` de cada requisito pendiente."""
+- Devolvé `resolutions` usando exactamente el `requirement_id` de cada requisito pendiente.
+- Si `unresolved_keywords` contiene términos sin match literal (muy común cuando el perfil y la oferta están en idiomas distintos, p. ej. español ↔ inglés), devolvé en `keyword_resolutions` solo las keywords que sí tienen respaldo real en el perfil:
+  - `"equivalent"`: traducción directa o sinónimo equivalente real en cualquier rubro (por ejemplo, `"APIs REST"` ↔ `"REST APIs"`, `"pagos"` / `"pasarela de pagos"` ↔ `"payments"`, `"atención al cliente"` ↔ `"customer support"`), siempre citando al menos un `evidence_id` real del perfil.
+  - `"semantic"`: relación contextual real demostrada en el perfil con `evidence_ids` válidos.
+  - `"missing"`: sin evidencia suficiente en el perfil (o directamente omitila de `keyword_resolutions`).
+  - Nunca inventes `evidence_ids` ni reclames tecnologías distintas (ej. Docker ≠ Kubernetes, MySQL ≠ Snowflake)."""
 
 
 def _fold_accents(value: str) -> str:
@@ -420,8 +425,25 @@ class _LLMRequirementResolution(_StrictModel):
         return cleaned
 
 
+class _LLMKeywordResolution(_StrictModel):
+    keyword: str
+    category: Literal["equivalent", "semantic", "missing"]
+    evidence_ids: list[str] = Field(default_factory=list)
+    matched_terms: list[str] = Field(default_factory=list)
+    rationale: str = ""
+
+    @field_validator("keyword")
+    @classmethod
+    def _require_keyword(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("keyword no puede estar vacío.")
+        return cleaned
+
+
 class _SemanticMatchBatch(_StrictModel):
     resolutions: list[_LLMRequirementResolution] = Field(default_factory=list)
+    keyword_resolutions: list[_LLMKeywordResolution] = Field(default_factory=list)
 
 
 def _ensure_normalized(profile: Profile | NormalizedProfile) -> NormalizedProfile:
@@ -718,12 +740,68 @@ def _format_profile_index_for_prompt(normalized: NormalizedProfile) -> dict[str,
     }
 
 
+_ES_MARKERS = frozenset(
+    {
+        "de",
+        "en",
+        "con",
+        "para",
+        "por",
+        "del",
+        "las",
+        "los",
+        "una",
+        "experiencia",
+        "desarrollo",
+        "sistemas",
+        "proyectos",
+        "clientes",
+        "gestion",
+    }
+)
+_EN_MARKERS = frozenset(
+    {
+        "the",
+        "and",
+        "with",
+        "for",
+        "from",
+        "experience",
+        "building",
+        "systems",
+        "projects",
+        "services",
+        "backend",
+        "frontend",
+        "customers",
+        "management",
+    }
+)
+
+
+def _detect_profile_lang(profile: Profile) -> Literal["es", "en"]:
+    """Heurística liviana para detectar si el perfil está redactado en español o inglés."""
+    chunks = [profile.summary_base]
+    for exp in profile.experience[:3]:
+        chunks.append(exp.title)
+        chunks.extend(item.text for item in exp.achievements[:2])
+        chunks.extend(item.text for item in exp.responsibilities[:2])
+    for proj in profile.projects[:3]:
+        chunks.append(proj.description)
+        chunks.extend(proj.highlights[:2])
+    tokens = re.findall(r"[a-z]+", _normalize_text(" ".join(chunks)))
+    es_hits = sum(1 for tok in tokens if tok in _ES_MARKERS)
+    en_hits = sum(1 for tok in tokens if tok in _EN_MARKERS)
+    return "en" if en_hits > es_hits else "es"
+
+
 def _build_matcher_user_prompt(
     job: JobAnalysis,
     unresolved: list[JobRequirement],
     normalized: NormalizedProfile,
+    unresolved_keywords: list[str] | None = None,
 ) -> str:
-    payload = {
+    payload: dict[str, object] = {
         "job": {
             "role_title": job.role_title,
             "work_area": job.work_area,
@@ -735,14 +813,52 @@ def _build_matcher_user_prompt(
         "unresolved_requirements": [req.model_dump(mode="json") for req in unresolved],
         "profile_index": _format_profile_index_for_prompt(normalized),
     }
+    if unresolved_keywords:
+        payload["unresolved_keywords"] = list(unresolved_keywords)
     return (
-        "Evaluá únicamente los requisitos pendientes en `unresolved_requirements` "
-        "contra el `profile_index` entregado y devolvé el resultado estructurado "
-        f"usando la herramienta `{MATCHER_TOOL_NAME}`.\n\n"
+        "Evaluá los requisitos pendientes en `unresolved_requirements` "
+        "(y, si existe, las keywords sin match literal en `unresolved_keywords`, "
+        "incluyendo traducciones directas ES↔EN) contra el `profile_index` entregado "
+        f"y devolvé el resultado estructurado usando la herramienta `{MATCHER_TOOL_NAME}`.\n\n"
         "<matcher_input>\n"
         f"{json.dumps(payload, ensure_ascii=False, indent=2)}\n"
         "</matcher_input>"
     )
+
+
+def _sanitize_llm_keyword_resolutions(
+    unresolved_keywords: list[str],
+    batch: _SemanticMatchBatch,
+    normalized: NormalizedProfile,
+) -> dict[str, KeywordMatchDetail]:
+    allowed_by_key = {_normalize_text(kw): kw for kw in unresolved_keywords}
+    resolved: dict[str, KeywordMatchDetail] = {}
+    for res in batch.keyword_resolutions:
+        key = _normalize_text(res.keyword)
+        canonical_kw = allowed_by_key.get(key)
+        if canonical_kw is None or key in resolved:
+            continue
+        if res.category == "missing":
+            continue
+        valid_ids = _dedupe_strs(
+            [sid for sid in res.evidence_ids if sid in normalized.id_index]
+        )
+        if not valid_ids:
+            continue
+        fallback = (
+            "Equivalencia o traducción respaldada por evidencia del perfil."
+            if res.category == "equivalent"
+            else "Relación semántica respaldada por evidencia del perfil."
+        )
+        rationale = _sanitize_rationale(res.rationale, normalized) or fallback
+        resolved[key] = KeywordMatchDetail(
+            keyword=canonical_kw,
+            category=res.category,
+            evidence_ids=valid_ids,
+            matched_terms=_dedupe_casefold(res.matched_terms) or [canonical_kw],
+            rationale=rationale,
+        )
+    return resolved
 
 
 def _sanitize_llm_resolutions(
@@ -1198,6 +1314,8 @@ def classify_keywords(
     job: JobAnalysis,
     requirement_matches: list[RequirementMatch],
     profile: Profile | NormalizedProfile,
+    *,
+    llm_keyword_resolutions: Mapping[str, KeywordMatchDetail] | None = None,
 ) -> KeywordAnalysis:
     """Clasifica las keywords de `JobAnalysis` en 4 categorías estrictas."""
     normalized = _ensure_normalized(profile)
@@ -1216,6 +1334,10 @@ def classify_keywords(
         detail = _classify_single_keyword(
             keyword, normalized, requirement_matches, req_by_id
         )
+        if detail.category == "missing" and llm_keyword_resolutions:
+            llm_detail = llm_keyword_resolutions.get(_normalize_text(keyword))
+            if llm_detail is not None and llm_detail.evidence_ids:
+                detail = llm_detail
         buckets[detail.category].append(detail.keyword)
         details.append(detail)
 
@@ -1274,6 +1396,7 @@ def match_profile_to_job(
                 "job_hash": job_hash,
                 "profile_hash": profile_hash,
                 "use_llm": use_llm,
+                "keyword_llm": True,
             },
         )
         cached_report = active_cache.get(MATCHER_STAGE, cache_key, MatchReport)
@@ -1309,13 +1432,21 @@ def match_profile_to_job(
             )
 
     deterministic_matches, unresolved = deterministic_prematch(job, normalized)
+    pre_keyword_analysis = classify_keywords(job, deterministic_matches, normalized)
+    unresolved_keywords = list(pre_keyword_analysis.missing)
+    is_cross_lang = _detect_profile_lang(normalized.profile) != job.detected_lang
 
     llm_matches: list[RequirementMatch] = []
+    llm_keyword_resolutions: dict[str, KeywordMatchDetail] = {}
     attempts = 0
     metric_provider: str | None = stage_provider or getattr(client, "name", None)
     metric_model: str | None = stage_model
 
-    if unresolved and use_llm:
+    should_call_llm = use_llm and (
+        bool(unresolved) or (is_cross_lang and bool(unresolved_keywords))
+    )
+
+    if should_call_llm:
         active_client: LLMProvider
         if client is None:
             try:
@@ -1338,12 +1469,17 @@ def match_profile_to_job(
             MATCHER_STAGE,
             schema=_SemanticMatchBatch,
             system_prompt=MATCHER_SYSTEM_PROMPT,
-            user_prompt=_build_matcher_user_prompt(job, unresolved, normalized),
+            user_prompt=_build_matcher_user_prompt(
+                job,
+                unresolved,
+                normalized,
+                unresolved_keywords=unresolved_keywords,
+            ),
             client=active_client,
             model=model_name,
             tool_name=MATCHER_TOOL_NAME,
             tool_description=(
-                "Envía la clasificación semántica de requisitos pendientes contra el perfil."
+                "Envía la clasificación semántica de requisitos y keywords pendientes contra el perfil."
             ),
             cache=None,
             cache_key=None,
@@ -1351,6 +1487,9 @@ def match_profile_to_job(
         )
         llm_matches = _sanitize_llm_resolutions(
             unresolved, llm_result.data, normalized
+        )
+        llm_keyword_resolutions = _sanitize_llm_keyword_resolutions(
+            unresolved_keywords, llm_result.data, normalized
         )
         attempts = llm_result.metrics.attempts
         metric_provider = llm_result.metrics.provider
@@ -1385,7 +1524,12 @@ def match_profile_to_job(
         context_only_terms,
     ) = compute_profile_fit_score(job, ordered_matches, normalized)
     selection_plan = build_selection_plan(job, ordered_matches, normalized)
-    keyword_analysis = classify_keywords(job, ordered_matches, normalized)
+    keyword_analysis = classify_keywords(
+        job,
+        ordered_matches,
+        normalized,
+        llm_keyword_resolutions=llm_keyword_resolutions,
+    )
 
     report = MatchReport(
         profile_fit_score=score,
