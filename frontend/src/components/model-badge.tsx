@@ -282,7 +282,7 @@ export function ModelBadge({
               loading
                 ? "animate-pulse bg-muted-foreground"
                 : ok
-                  ? "bg-success"
+                  ? "bg-emerald-500"
                   : "bg-destructive",
             )}
           />
