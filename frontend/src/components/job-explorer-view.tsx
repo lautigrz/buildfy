@@ -553,7 +553,7 @@ export function JobExplorerView({
                         !st.ok
                           ? "border-destructive/40 bg-destructive/10 text-destructive"
                           : st.warning
-                            ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                            ? "border-amber-700/25 bg-amber-50 text-amber-900"
                             : "border-border bg-muted/50 text-muted-foreground",
                       )}
                     >
@@ -882,7 +882,7 @@ export function JobExplorerView({
                       {job.description_is_snippet && (
                         <Badge
                           variant="outline"
-                          className="border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] font-normal text-amber-700 dark:text-amber-300"
+                          className="border-amber-700/25 bg-amber-50 px-1.5 py-0 text-[10px] font-medium text-amber-900"
                         >
                           Resumen parcial
                         </Badge>
@@ -926,8 +926,8 @@ export function JobExplorerView({
                     )}
                     {selectedJob.salary && (
                       <Badge
-                        variant="secondary"
-                        className="bg-emerald-500/10 text-[11px] text-emerald-700 dark:text-emerald-300"
+                        variant="outline"
+                        className="border-emerald-700/25 bg-emerald-50 text-[11px] font-medium text-emerald-900"
                       >
                         {selectedJob.salary}
                       </Badge>
@@ -1024,8 +1024,8 @@ export function JobExplorerView({
 
               <div className="space-y-4 px-5 py-4">
                 {selectedJob.description_is_snippet && (
-                  <Alert className="border-amber-500/40 bg-amber-500/10 text-foreground">
-                    <Info className="size-4 text-amber-600 dark:text-amber-400" />
+                  <Alert className="border-amber-700/25 bg-amber-50/70 text-foreground">
+                    <Info className="size-4 text-amber-700" />
                     <AlertDescription className="text-xs leading-relaxed">
                       Esta fuente devuelve solo un resumen parcial de la oferta.
                       Para un pre-análisis más preciso, podés abrir la{" "}
