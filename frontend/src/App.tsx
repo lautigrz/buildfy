@@ -4,6 +4,7 @@ import { toast } from "sonner";
 
 import { BriefPanel } from "@/components/brief-panel";
 import { CvEditorPanel } from "@/components/cv-editor-panel";
+import { JobExplorerView } from "@/components/job-explorer-view";
 import { PreAnalysisPanel } from "@/components/pre-analysis-panel";
 import {
   ProfileEditorModal,
@@ -12,7 +13,7 @@ import {
 import { ProofPanel } from "@/components/proof-panel";
 import { ResultNotes } from "@/components/result-notes";
 import { TemplateGalleryDialog } from "@/components/template-gallery-dialog";
-import { TopBar } from "@/components/top-bar";
+import { TopBar, type AppView } from "@/components/top-bar";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Toaster } from "@/components/ui/sonner";
 import { getCvAgentApi } from "@/lib/browser-api";
@@ -36,6 +37,7 @@ import type {
   CvSchemaPreset,
   CvSectionKey,
   CvTemplateOption,
+  ExternalJobListing,
   JobAnalysis,
   MatchReport,
   PreAnalysisResult,
@@ -329,7 +331,31 @@ interface GenerationContext {
   judge: AtsJudgment | null;
 }
 
+function formatListingToJobText(listing: ExternalJobListing): string {
+  const modalityText =
+    listing.modality === "remote"
+      ? "Remoto"
+      : listing.modality === "hybrid"
+        ? "Híbrido"
+        : listing.modality === "onsite"
+          ? "Presencial"
+          : null;
+  const headerLines = [
+    `Puesto: ${listing.title}`,
+    `Empresa: ${listing.company}`,
+    listing.location ? `Ubicación: ${listing.location}` : null,
+    modalityText ? `Modalidad: ${modalityText}` : null,
+    listing.salary ? `Salario: ${listing.salary}` : null,
+    listing.tags.length > 0
+      ? `Tecnologías / Etiquetas: ${listing.tags.join(", ")}`
+      : null,
+  ].filter(Boolean);
+  const body = listing.description_text.trim();
+  return `${headerLines.join("\n")}\n\n${body}`.trim();
+}
+
 export default function App() {
+  const [activeView, setActiveView] = useState<AppView>("generator");
   const [jobText, setJobText] = useState("");
   const [companyName, setCompanyName] = useState("");
   const [companyUrl, setCompanyUrl] = useState("");
@@ -743,96 +769,99 @@ export default function App() {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, []);
 
-  const analyze = useCallback(async () => {
-    if (status === "generating" || status === "analyzing") return;
+  const analyze = useCallback(
+    async (override?: { jobText?: string }) => {
+      if (status === "generating" || status === "analyzing") return;
 
-    const job = jobText.trim();
-    if (!job) {
-      document.getElementById("job-description")?.focus();
-      toast.error("Pegá la descripción del puesto.");
-      return;
-    }
-
-    const api = getCvAgentApi();
-    if (!api?.analyze) {
-      toast.error("El pre-análisis no está disponible en este entorno.");
-      return;
-    }
-
-    setRunMode("analyze");
-    setStatus("analyzing");
-    stageRef.current = "loading";
-    setStage("loading");
-    setStageMessage(null);
-    setStageHistory({
-      loading: { status: "active", startedAt: Date.now() },
-    });
-    setError(null);
-
-    try {
-      const response = await api.analyze({
-        jobText: job,
-        provider: selectedProvider ?? undefined,
-        model: selectedModel?.trim() || undefined,
-        analysisProvider: stageRouting.analysisProvider ?? undefined,
-        analysisModel: stageRouting.analysisModel?.trim() || undefined,
-        profile: profileId ?? undefined,
-      });
-
-      if (response.canceled) {
-        setStatus("idle");
-        stageRef.current = "idle";
-        setStage("idle");
-        setStageMessage(null);
-        setStageHistory({});
-        toast.info("Análisis cancelado.");
+      const job = (override?.jobText ?? jobText).trim();
+      if (!job) {
+        document.getElementById("job-description")?.focus();
+        toast.error("Pegá la descripción del puesto.");
         return;
       }
 
-      if (!response.ok || !response.analysis) {
+      const api = getCvAgentApi();
+      if (!api?.analyze) {
+        toast.error("El pre-análisis no está disponible en este entorno.");
+        return;
+      }
+
+      setRunMode("analyze");
+      setStatus("analyzing");
+      stageRef.current = "loading";
+      setStage("loading");
+      setStageMessage(null);
+      setStageHistory({
+        loading: { status: "active", startedAt: Date.now() },
+      });
+      setError(null);
+
+      try {
+        const response = await api.analyze({
+          jobText: job,
+          provider: selectedProvider ?? undefined,
+          model: selectedModel?.trim() || undefined,
+          analysisProvider: stageRouting.analysisProvider ?? undefined,
+          analysisModel: stageRouting.analysisModel?.trim() || undefined,
+          profile: profileId ?? undefined,
+        });
+
+        if (response.canceled) {
+          setStatus("idle");
+          stageRef.current = "idle";
+          setStage("idle");
+          setStageMessage(null);
+          setStageHistory({});
+          toast.info("Análisis cancelado.");
+          return;
+        }
+
+        if (!response.ok || !response.analysis) {
+          const message =
+            response.error ?? "No se pudo analizar la compatibilidad.";
+          setStatus("error");
+          setStageHistory((prev) =>
+            finalizeStageHistory(prev, "error", stageRef.current),
+          );
+          setError(message);
+          toast.error("No se pudo analizar la compatibilidad.");
+          return;
+        }
+
+        setPreAnalysis(response.analysis);
+        setPreAnalysisSnapshot({ jobText: job, profileId });
+        setRightView("analysis");
+        setStatus("success");
+        stageRef.current = "done";
+        setStage("done");
+        setStageMessage(null);
+        setStageHistory((prev) =>
+          finalizeStageHistory(prev, "success", stageRef.current),
+        );
+        toast.success(
+          `Compatibilidad: ${response.analysis.match_report.profile_fit_score}/100 (${response.analysis.match_report.fit_verdict}).`,
+        );
+      } catch (reason) {
         const message =
-          response.error ?? "No se pudo analizar la compatibilidad.";
+          reason instanceof Error ? reason.message : "Error inesperado.";
         setStatus("error");
         setStageHistory((prev) =>
           finalizeStageHistory(prev, "error", stageRef.current),
         );
         setError(message);
-        toast.error("No se pudo analizar la compatibilidad.");
-        return;
+        toast.error(message);
       }
-
-      setPreAnalysis(response.analysis);
-      setPreAnalysisSnapshot({ jobText: job, profileId });
-      setRightView("analysis");
-      setStatus("success");
-      stageRef.current = "done";
-      setStage("done");
-      setStageMessage(null);
-      setStageHistory((prev) =>
-        finalizeStageHistory(prev, "success", stageRef.current),
-      );
-      toast.success(
-        `Compatibilidad: ${response.analysis.match_report.profile_fit_score}/100 (${response.analysis.match_report.fit_verdict}).`,
-      );
-    } catch (reason) {
-      const message =
-        reason instanceof Error ? reason.message : "Error inesperado.";
-      setStatus("error");
-      setStageHistory((prev) =>
-        finalizeStageHistory(prev, "error", stageRef.current),
-      );
-      setError(message);
-      toast.error(message);
-    }
-  }, [
-    jobText,
-    profileId,
-    selectedModel,
-    selectedProvider,
-    stageRouting.analysisModel,
-    stageRouting.analysisProvider,
-    status,
-  ]);
+    },
+    [
+      jobText,
+      profileId,
+      selectedModel,
+      selectedProvider,
+      stageRouting.analysisModel,
+      stageRouting.analysisProvider,
+      status,
+    ],
+  );
 
   const generate = useCallback(async () => {
     if (status === "generating" || status === "analyzing") return;
@@ -1215,9 +1244,38 @@ export default function App() {
     setRerenderError(null);
   }, [editorDirty]);
 
+  const applyExternalListing = useCallback((listing: ExternalJobListing) => {
+    const formatted = formatListingToJobText(listing);
+    setJobText(formatted);
+    setCompanyName(listing.company);
+    setCompanyUrl(listing.company_url ?? "");
+    setError(null);
+    setPreAnalysis(null);
+    setPreAnalysisSnapshot(null);
+    setActiveView("generator");
+    return formatted;
+  }, []);
+
+  const handleLoadExternalJob = useCallback(
+    (listing: ExternalJobListing) => {
+      applyExternalListing(listing);
+      toast.success(`Oferta cargada: ${listing.title} (${listing.company}).`);
+    },
+    [applyExternalListing],
+  );
+
+  const handleAnalyzeExternalJob = useCallback(
+    (listing: ExternalJobListing) => {
+      const formatted = applyExternalListing(listing);
+      toast.info(`Analizando compatibilidad para ${listing.title}...`);
+      void analyze({ jobText: formatted });
+    },
+    [analyze, applyExternalListing],
+  );
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (editorOpen) return;
+      if (editorOpen || activeView !== "generator") return;
       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
         event.preventDefault();
         void generate();
@@ -1225,7 +1283,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editorOpen, generate]);
+  }, [activeView, editorOpen, generate]);
 
   const cancel = useCallback(async () => {
     await getCvAgentApi().cancel();
@@ -1359,7 +1417,7 @@ export default function App() {
       <div
         className={cn(
           "relative flex min-h-svh flex-col bg-background text-foreground",
-          !result && "lg:h-dvh lg:overflow-hidden",
+          (!result || activeView === "explorer") && "lg:h-dvh lg:overflow-hidden",
         )}
       >
         <a
@@ -1370,6 +1428,8 @@ export default function App() {
         </a>
 
         <TopBar
+          activeView={activeView}
+          onViewChange={setActiveView}
           config={config}
           configLoading={configLoading}
           provider={selectedProvider}
@@ -1382,7 +1442,26 @@ export default function App() {
           onRefreshConfig={refreshConfig}
         />
 
-        <main className="mx-auto grid min-h-0 w-full max-w-[1600px] flex-1 grid-cols-1 lg:h-[calc(100dvh-3.5rem)] lg:grid-cols-[minmax(400px,44%)_1fr] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
+        <div
+          className={cn(
+            "flex min-h-0 flex-1 flex-col",
+            activeView !== "explorer" && "hidden",
+          )}
+        >
+          <JobExplorerView
+            isActive={activeView === "explorer"}
+            isBusy={isBusy}
+            onAnalyzeJob={handleAnalyzeExternalJob}
+            onLoadJob={handleLoadExternalJob}
+          />
+        </div>
+
+        <main
+          className={cn(
+            "mx-auto grid min-h-0 w-full max-w-[1600px] flex-1 grid-cols-1 lg:h-[calc(100dvh-3.5rem)] lg:grid-cols-[minmax(400px,44%)_1fr] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden",
+            activeView !== "generator" && "hidden",
+          )}
+        >
           {editorOpen && cvDraft && generationContext ? (
             <CvEditorPanel
               draft={cvDraft}
@@ -1498,7 +1577,7 @@ export default function App() {
           )}
         </main>
 
-        {result && (
+        {result && activeView === "generator" && (
           <footer className="border-t border-border bg-card">
             <div className="mx-auto w-full max-w-[1600px] space-y-4 px-4 py-6 sm:px-6">
               {result.manual_edit?.edited && (

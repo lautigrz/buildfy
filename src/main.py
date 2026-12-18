@@ -1228,6 +1228,130 @@ def _run_rerender_command(argv: Sequence[str]) -> int:
     return 0 if report.passed else 1
 
 
+def _build_jobs_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="buildfy jobs",
+        description="Explora ofertas laborales de LATAM, Argentina y remotas vía APIs públicas.",
+    )
+    parser.add_argument(
+        "--list-sources",
+        action="store_true",
+        help="Lista todas las fuentes registradas y su estado de configuración.",
+    )
+    parser.add_argument(
+        "--query",
+        default="",
+        help="Palabras clave para filtrar ofertas (título, empresa, tecnologías).",
+    )
+    parser.add_argument(
+        "--region",
+        choices=("argentina", "latam", "remote_global", "all"),
+        default="argentina",
+        help="Filtro regional (default: argentina).",
+    )
+    parser.add_argument(
+        "--modality",
+        choices=("all", "remote", "hybrid", "onsite"),
+        default="all",
+        help="Modalidad de trabajo (default: all).",
+    )
+    parser.add_argument(
+        "--sources",
+        default=None,
+        help="Lista separada por comas de IDs de fuentes a consultar.",
+    )
+    parser.add_argument(
+        "--ats-board",
+        action="append",
+        default=[],
+        help="Tablero ATS adicional con formato greenhouse:slug o lever:slug (repetible).",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=40,
+        help="Cantidad máxima de ofertas a devolver (1-200, default: 40).",
+    )
+    parser.add_argument(
+        "--force-refresh",
+        action="store_true",
+        help="Ignora el caché TTL y fuerza una consulta nueva (respetando enfriamiento mínimo).",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Imprime la salida en formato JSON.",
+    )
+    return parser
+
+
+def _run_jobs_command(argv: Sequence[str]) -> int:
+    from src.job_sources import (
+        JobSearchQuery,
+        curated_boards_as_dicts,
+        list_job_sources,
+        search_jobs,
+    )
+
+    parser = _build_jobs_parser()
+    args = parser.parse_args(list(argv))
+
+    if args.list_sources:
+        descriptors = list_job_sources()
+        if args.json:
+            payload = {
+                "ok": True,
+                "sources": [d.model_dump(mode="json") for d in descriptors],
+                "curated_boards": curated_boards_as_dicts(),
+            }
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            return 0
+        print("Fuentes de ofertas disponibles:")
+        for d in descriptors:
+            status = "configurada" if d.configured else f"requiere {', '.join(d.required_env_vars)}"
+            quality = "completa" if d.description_quality == "full" else "extracto"
+            print(f"  - {d.id} ({d.name}): {status} · descripción {quality}")
+        return 0
+
+    selected_sources: list[str] | None = None
+    if args.sources is not None:
+        parsed_sources = [
+            item.strip() for item in str(args.sources).split(",") if item.strip()
+        ]
+        selected_sources = parsed_sources or None
+
+    try:
+        query = JobSearchQuery(
+            keywords=args.query,
+            region=args.region,
+            modality=args.modality,
+            sources=selected_sources,
+            ats_boards=list(args.ats_board or []),
+            limit=args.limit,
+            force_refresh=bool(args.force_refresh),
+        )
+    except ValidationError as exc:
+        print(f"Error en parámetros de búsqueda: {exc}", file=sys.stderr)
+        return 2
+
+    response = search_jobs(query)
+    if args.json:
+        print(json.dumps(response.model_dump(mode="json"), ensure_ascii=False, indent=2))
+        return 0
+
+    print(f"Ofertas encontradas: {len(response.jobs)} (total filtradas: {response.total})")
+    for job in response.jobs:
+        loc = f" · {job.location}" if job.location else ""
+        print(f"  - [{job.source_name}] {job.title} — {job.company}{loc}")
+        print(f"    {job.url}")
+    for st in response.statuses:
+        if not st.ok:
+            print(f"Aviso [{st.source_name}]: {st.error}", file=sys.stderr)
+        elif st.warning:
+            print(f"Aviso [{st.source_name}]: {st.warning}", file=sys.stderr)
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args_list = list(sys.argv[1:] if argv is None else argv)
     if args_list and args_list[0] == "profile-upgrade":
@@ -1243,6 +1367,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args_list and args_list[0] == "rerender":
         return _run_rerender_command(args_list[1:])
+
+    if args_list and args_list[0] == "jobs":
+        return _run_jobs_command(args_list[1:])
 
     parser = _build_parser()
     args = parser.parse_args(args_list)

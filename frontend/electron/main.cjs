@@ -325,6 +325,52 @@ function doctorScript() {
   ].join("\n");
 }
 
+function listJobSourcesScript() {
+  return [
+    "import json",
+    "from src.job_sources import curated_boards_as_dicts, list_job_sources",
+    "try:",
+    "    sources = [item.model_dump(mode='json') for item in list_job_sources()]",
+    "    print(json.dumps({'ok': True, 'sources': sources, 'curated_boards': curated_boards_as_dicts()}, ensure_ascii=False))",
+    "except Exception as exc:",
+    "    print(json.dumps({'ok': False, 'sources': [], 'curated_boards': [], 'error': str(exc)}, ensure_ascii=False))",
+  ].join("\n");
+}
+
+function searchJobsScript() {
+  return [
+    "import json, sys",
+    "from pathlib import Path",
+    "from src.job_sources import JobSearchQuery, search_jobs",
+    "try:",
+    "    payload = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))",
+    "    if not isinstance(payload, dict):",
+    "        raise ValueError('El payload de búsqueda debe ser un objeto JSON.')",
+    "    ats_boards = payload.get('atsBoards') if payload.get('atsBoards') is not None else payload.get('ats_boards')",
+    "    force_refresh = payload.get('forceRefresh') if payload.get('forceRefresh') is not None else payload.get('force_refresh')",
+    "    query_kwargs = {}",
+    "    if payload.get('keywords') is not None:",
+    "        query_kwargs['keywords'] = str(payload.get('keywords'))",
+    "    if payload.get('region') is not None:",
+    "        query_kwargs['region'] = str(payload.get('region'))",
+    "    if payload.get('modality') is not None:",
+    "        query_kwargs['modality'] = str(payload.get('modality'))",
+    "    if payload.get('sources') is not None:",
+    "        query_kwargs['sources'] = list(payload.get('sources'))",
+    "    if ats_boards is not None:",
+    "        query_kwargs['ats_boards'] = list(ats_boards)",
+    "    if payload.get('limit') is not None:",
+    "        query_kwargs['limit'] = int(payload.get('limit'))",
+    "    if force_refresh is not None:",
+    "        query_kwargs['force_refresh'] = bool(force_refresh)",
+    "    query = JobSearchQuery(**query_kwargs)",
+    "    result = search_jobs(query).model_dump(mode='json')",
+    "    print(json.dumps(result, ensure_ascii=False))",
+    "except Exception as exc:",
+    "    print(json.dumps({'ok': False, 'jobs': [], 'total': 0, 'statuses': [], 'error': str(exc)}, ensure_ascii=False))",
+  ].join("\n");
+}
+
 async function readProfiles() {
   const response = await runPython(listProfilesScript());
   if (!response.ok) {
@@ -374,7 +420,12 @@ function createWindow() {
     window.loadFile(distFile);
   }
 
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (typeof url === "string" && /^https?:\/\//i.test(url)) {
+      shell.openExternal(url);
+    }
+    return { action: "deny" };
+  });
   window.webContents.on("will-navigate", (event, url) => {
     const allowed =
       process.env.CV_AGENT_DEV === "1"
@@ -542,6 +593,56 @@ ipcMain.handle("cv:list-schemas", async () => {
       ok: false,
       schemas: [],
       error: "No se pudo leer la lista de esquemas.",
+    };
+  }
+});
+
+ipcMain.handle("cv:list-job-sources", async () => {
+  const response = await runPython(listJobSourcesScript(), 20000);
+  if (!response.ok) {
+    return {
+      ok: false,
+      sources: [],
+      curated_boards: [],
+      error: response.error || "No se pudieron cargar las fuentes de ofertas.",
+    };
+  }
+  try {
+    return JSON.parse(response.stdout);
+  } catch {
+    return {
+      ok: false,
+      sources: [],
+      curated_boards: [],
+      error: "No se pudo interpretar el catálogo de fuentes.",
+    };
+  }
+});
+
+ipcMain.handle("cv:search-jobs", async (_event, payload) => {
+  const response = await runPythonWithJsonFile(
+    searchJobsScript(),
+    payload ?? {},
+    45000,
+  );
+  if (!response.ok) {
+    return {
+      ok: false,
+      jobs: [],
+      total: 0,
+      statuses: [],
+      error: response.error || "No se pudieron buscar ofertas.",
+    };
+  }
+  try {
+    return JSON.parse(response.stdout);
+  } catch {
+    return {
+      ok: false,
+      jobs: [],
+      total: 0,
+      statuses: [],
+      error: "No se pudo interpretar la respuesta de búsqueda.",
     };
   }
 });
