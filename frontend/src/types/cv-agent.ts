@@ -758,6 +758,94 @@ export interface RerenderPayload {
   >;
 }
 
+export type JobModality = "remote" | "hybrid" | "onsite" | "unknown";
+export type JobRegionFilter = "argentina" | "latam" | "remote_global" | "all";
+export type JobModalityFilter = "all" | "remote" | "hybrid" | "onsite";
+export type JobSourceAuthType = "public" | "optional_api_key" | "api_key";
+
+export interface JobSourceDescriptor {
+  id: string;
+  name: string;
+  description: string;
+  auth_type: JobSourceAuthType;
+  configured: boolean;
+  required_env_vars: string[];
+  optional_env_vars: string[];
+  supports_company_boards: boolean;
+  default_enabled: boolean;
+  description_quality: "full" | "snippet";
+  rate_limit_note: string;
+  default_ttl_seconds: number;
+  attribution_label: string;
+  attribution_url: string;
+}
+
+export interface CuratedAtsBoard {
+  platform: "greenhouse" | "lever";
+  slug: string;
+  name: string;
+  company_url: string | null;
+  region_hint: string;
+}
+
+export interface JobSourcesResponse {
+  ok: boolean;
+  sources: JobSourceDescriptor[];
+  curated_boards: CuratedAtsBoard[];
+  error?: string;
+}
+
+export interface JobSearchPayload {
+  keywords?: string;
+  region?: JobRegionFilter;
+  modality?: JobModalityFilter;
+  sources?: string[];
+  atsBoards?: string[];
+  limit?: number;
+  forceRefresh?: boolean;
+}
+
+export interface ExternalJobListing {
+  id: string;
+  source: string;
+  source_name: string;
+  title: string;
+  company: string;
+  company_url: string | null;
+  location: string;
+  country: string | null;
+  modality: JobModality;
+  regions: string[];
+  tags: string[];
+  published_at: string | null;
+  description_text: string;
+  description_is_snippet: boolean;
+  url: string;
+  salary: string | null;
+  attribution_label: string;
+  attribution_url: string;
+}
+
+export interface SourceFetchStatus {
+  source: string;
+  source_name: string;
+  ok: boolean;
+  cached: boolean;
+  count: number;
+  error: string | null;
+  warning: string | null;
+  fetched_at: string | null;
+  ttl_seconds: number;
+}
+
+export interface JobSearchResponse {
+  ok: boolean;
+  jobs: ExternalJobListing[];
+  total: number;
+  statuses: SourceFetchStatus[];
+  error?: string;
+}
+
 export interface CvAgentApi {
   getConfig: () => Promise<ConfigResponse>;
   listProfiles: () => Promise<ProfilesResponse>;
@@ -770,6 +858,8 @@ export interface CvAgentApi {
   runDoctor: () => Promise<DoctorReport>;
   listSchemas?: () => Promise<SchemasResponse>;
   listTemplates?: () => Promise<TemplatesResponse>;
+  listJobSources?: () => Promise<JobSourcesResponse>;
+  searchJobs?: (payload: JobSearchPayload) => Promise<JobSearchResponse>;
   importProfile: () => Promise<ImportProfileResponse>;
   analyze: (payload: AnalyzePayload) => Promise<AnalyzeResponse>;
   generate: (payload: {

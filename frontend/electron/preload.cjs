@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld("cvAgent", {
   importProfileDraft: (payload) => ipcRenderer.invoke("cv:import-profile-draft", payload),
   runDoctor: () => ipcRenderer.invoke("cv:doctor"),
   listSchemas: () => ipcRenderer.invoke("cv:list-schemas"),
+  listJobSources: () => ipcRenderer.invoke("cv:list-job-sources"),
+  searchJobs: (payload) => ipcRenderer.invoke("cv:search-jobs", payload),
   importProfile: () => ipcRenderer.invoke("cv:import-profile"),
   analyze: (payload) => ipcRenderer.invoke("cv:analyze", payload),
   generate: (payload) => ipcRenderer.invoke("cv:generate", payload),

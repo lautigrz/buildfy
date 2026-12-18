@@ -25,6 +25,12 @@ from pydantic import ValidationError
 from src.cv_schemas import SCHEMA_IDS, SECTION_KEYS, schemas_as_dicts
 from src.doctor import run_doctor
 from src.env import load_dotenv_if_present
+from src.job_sources import (
+    JobSearchQuery,
+    curated_boards_as_dicts,
+    list_job_sources,
+    search_jobs,
+)
 from src.profile_importer import (
     ProfileImportError,
     draft_profile_from_text,
@@ -247,6 +253,23 @@ class CvAgentHandler(BaseHTTPRequestHandler):
             _send_json(self, HTTPStatus.OK, {"ok": True, "samples": samples_as_dicts()})
             return
 
+        if path == "/api/jobs/sources":
+            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                load_dotenv_if_present(PROJECT_ROOT / ".env")
+            _send_json(
+                self,
+                HTTPStatus.OK,
+                {
+                    "ok": True,
+                    "sources": [
+                        source.model_dump(mode="json")
+                        for source in list_job_sources()
+                    ],
+                    "curated_boards": curated_boards_as_dicts(),
+                },
+            )
+            return
+
         if path == "/api/sample":
             query = parse_qs(parsed.query)
             sample_id = (query.get("id") or [None])[0]
@@ -322,6 +345,10 @@ class CvAgentHandler(BaseHTTPRequestHandler):
             _send_json(self, HTTPStatus.OK, {"ok": True})
             return
 
+        if path == "/api/jobs/search":
+            self._handle_jobs_search()
+            return
+
         _send_json(self, HTTPStatus.NOT_FOUND, {"ok": False, "error": "Ruta no encontrada."})
 
     def _handle_template_preview(self, raw_query: str) -> None:
@@ -351,6 +378,63 @@ class CvAgentHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
         self.end_headers()
         self.wfile.write(data)
+
+    def _handle_jobs_search(self) -> None:
+        try:
+            body = _read_json_body(self)
+        except (ValueError, json.JSONDecodeError) as exc:
+            _send_json(self, HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            load_dotenv_if_present(PROJECT_ROOT / ".env")
+
+        raw_sources = body.get("sources")
+        sources: list[str] | None = None
+        if isinstance(raw_sources, list):
+            sources = [str(item).strip() for item in raw_sources if str(item).strip()]
+        elif isinstance(raw_sources, str):
+            sources = [item.strip() for item in raw_sources.split(",") if item.strip()]
+
+        raw_boards = body.get("ats_boards")
+        if raw_boards is None:
+            raw_boards = body.get("atsBoards")
+        ats_boards: list[str] = []
+        if isinstance(raw_boards, list):
+            ats_boards = [str(item).strip() for item in raw_boards if str(item).strip()]
+        elif isinstance(raw_boards, str):
+            ats_boards = [item.strip() for item in raw_boards.split(",") if item.strip()]
+
+        raw_force = body.get("force_refresh")
+        if raw_force is None:
+            raw_force = body.get("forceRefresh", False)
+
+        raw_keywords = body.get("keywords")
+        if raw_keywords is None:
+            raw_keywords = body.get("query", "")
+
+        payload: dict[str, Any] = {
+            "keywords": str(raw_keywords or ""),
+            "region": body.get("region", "argentina"),
+            "modality": body.get("modality", "all"),
+            "sources": sources,
+            "ats_boards": ats_boards,
+            "limit": body.get("limit", 40),
+            "force_refresh": bool(raw_force),
+        }
+
+        try:
+            query = JobSearchQuery.model_validate(payload)
+        except ValidationError as exc:
+            _send_json(
+                self,
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": f"Parámetros de búsqueda inválidos: {exc}"},
+            )
+            return
+
+        response = search_jobs(query)
+        _send_json(self, HTTPStatus.OK, response.model_dump(mode="json"))
 
     def _handle_save_pdf(self) -> None:
         global _SAVED_PDF_PATH

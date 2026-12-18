@@ -7,6 +7,9 @@ import type {
   ImportDraftPayload,
   ImportDraftResponse,
   ImportProfileResponse,
+  JobSearchPayload,
+  JobSearchResponse,
+  JobSourcesResponse,
   ProfileData,
   ProfileDetailResponse,
   ProfilesResponse,
@@ -189,6 +192,64 @@ export const browserCvAgentApi: CvAgentApi = {
   async listTemplates(): Promise<TemplatesResponse> {
     const res = await fetch("/api/templates");
     return (await res.json()) as TemplatesResponse;
+  },
+
+  async listJobSources(): Promise<JobSourcesResponse> {
+    try {
+      const res = await fetch("/api/jobs/sources");
+      const data = (await res.json()) as JobSourcesResponse;
+      if (!res.ok) {
+        return {
+          ok: false,
+          sources: [],
+          curated_boards: [],
+          error: data.error ?? `Error HTTP ${res.status}`,
+        };
+      }
+      return data;
+    } catch (error) {
+      return {
+        ok: false,
+        sources: [],
+        curated_boards: [],
+        error:
+          error instanceof Error
+            ? error.message
+            : "No se pudieron cargar las fuentes de ofertas.",
+      };
+    }
+  },
+
+  async searchJobs(payload: JobSearchPayload): Promise<JobSearchResponse> {
+    try {
+      const res = await fetch("/api/jobs/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload ?? {}),
+      });
+      const data = (await res.json()) as JobSearchResponse;
+      if (!res.ok) {
+        return {
+          ok: false,
+          jobs: [],
+          total: 0,
+          statuses: [],
+          error: data.error ?? `Error HTTP ${res.status}`,
+        };
+      }
+      return data;
+    } catch (error) {
+      return {
+        ok: false,
+        jobs: [],
+        total: 0,
+        statuses: [],
+        error:
+          error instanceof Error
+            ? error.message
+            : "No se pudieron buscar ofertas.",
+      };
+    }
   },
 
   async importProfile(): Promise<ImportProfileResponse> {
