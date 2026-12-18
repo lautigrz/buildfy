@@ -912,8 +912,8 @@ export function JobExplorerView({
               </p>
             </div>
           ) : (
-            <>
-              <div className="shrink-0 space-y-3 border-b border-border px-5 py-4">
+            <ScrollArea key={selectedJob.id} className="min-h-0 flex-1">
+              <div className="space-y-3 border-b border-border px-5 py-4">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline" className="text-[11px]">
@@ -1022,34 +1022,32 @@ export function JobExplorerView({
                 </div>
               </div>
 
-              <ScrollArea className="min-h-0 flex-1">
-                <div className="space-y-4 px-5 py-4">
-                  {selectedJob.description_is_snippet && (
-                    <Alert className="border-amber-500/40 bg-amber-500/10 text-foreground">
-                      <Info className="size-4 text-amber-600 dark:text-amber-400" />
-                      <AlertDescription className="text-xs leading-relaxed">
-                        Esta fuente devuelve solo un resumen parcial de la
-                        oferta. Para un pre-análisis más preciso, podés abrir la{" "}
-                        <a
-                          href={selectedJob.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="font-medium underline"
-                        >
-                          oferta original en {selectedJob.attribution_label}
-                        </a>{" "}
-                        y completar los detalles en el generador si hace falta.
-                      </AlertDescription>
-                    </Alert>
-                  )}
+              <div className="space-y-4 px-5 py-4">
+                {selectedJob.description_is_snippet && (
+                  <Alert className="border-amber-500/40 bg-amber-500/10 text-foreground">
+                    <Info className="size-4 text-amber-600 dark:text-amber-400" />
+                    <AlertDescription className="text-xs leading-relaxed">
+                      Esta fuente devuelve solo un resumen parcial de la oferta.
+                      Para un pre-análisis más preciso, podés abrir la{" "}
+                      <a
+                        href={selectedJob.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-medium underline"
+                      >
+                        oferta original en {selectedJob.attribution_label}
+                      </a>{" "}
+                      y completar los detalles en el generador si hace falta.
+                    </AlertDescription>
+                  </Alert>
+                )}
 
-                  <div className="text-sm leading-relaxed whitespace-pre-line text-foreground/90">
-                    {selectedJob.description_text ||
-                      "Esta oferta no incluye descripción detallada. Abrí el enlace original para consultarla."}
-                  </div>
+                <div className="text-sm leading-relaxed whitespace-pre-line text-foreground/90">
+                  {selectedJob.description_text ||
+                    "Esta oferta no incluye descripción detallada. Abrí el enlace original para consultarla."}
                 </div>
-              </ScrollArea>
-            </>
+              </div>
+            </ScrollArea>
           )}
         </div>
       </div>
