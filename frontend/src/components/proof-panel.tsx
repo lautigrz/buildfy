@@ -123,7 +123,7 @@ export function ProofPanel({
           )}
         </div>
 
-        <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:flex-nowrap">
+        <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
           {canEdit &&
             templates &&
             templates.length > 1 &&
@@ -234,7 +234,7 @@ export function ProofPanel({
               disabled={!hasPdf}
               maxLength={120}
               spellCheck={false}
-              className="min-w-0 flex-1 bg-transparent px-2.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-50 sm:w-40 sm:flex-none"
+              className="min-w-0 flex-1 bg-transparent px-2.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-50 sm:w-36 sm:flex-none"
             />
             <span className="shrink-0 border-l border-border bg-muted/50 px-2 py-1 font-mono text-[11px] text-muted-foreground">
               .pdf
