@@ -6,7 +6,6 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
-  LayoutGrid,
   LayoutTemplate,
   Loader2,
   PencilLine,
@@ -39,7 +38,6 @@ interface ProofPanelProps {
   templates?: CvTemplateOption[];
   templateId?: string;
   onQuickTemplateChange?: (nextId: string) => void;
-  onOpenTemplateGallery?: () => void;
   hasPreAnalysis?: boolean;
   onShowPreAnalysis?: () => void;
   result: CvResult | null;
@@ -62,7 +60,6 @@ export function ProofPanel({
   templates,
   templateId,
   onQuickTemplateChange,
-  onOpenTemplateGallery,
   hasPreAnalysis = false,
   onShowPreAnalysis,
   result,
@@ -156,24 +153,6 @@ export function ProofPanel({
                 />
               </div>
             )}
-          {canEdit && onOpenTemplateGallery && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  className="btn-press size-8 shrink-0 rounded-lg"
-                  onClick={onOpenTemplateGallery}
-                  disabled={isGenerating || isAnalyzing || isRerendering}
-                  aria-label="Ver galería de plantillas"
-                >
-                  <LayoutGrid className="size-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Ver galería de plantillas</TooltipContent>
-            </Tooltip>
-          )}
           {onEdit && (
             <Button
               type="button"

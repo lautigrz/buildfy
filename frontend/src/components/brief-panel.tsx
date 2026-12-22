@@ -495,8 +495,8 @@ export function BriefPanel({
         )}
       </div>
 
-      {/* Main scrollable workspace: block flow so nothing shrinks or overlaps */}
-      <div className="scroll-slim min-h-0 flex-1 overflow-y-auto px-4 pt-3.5 pb-4 sm:px-5">
+      {/* Main scrollable workspace: textarea adapts to available height (min 210px) and container scrolls on overflow */}
+      <div className="scroll-slim flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-3.5 pb-4 sm:px-5">
         <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
           <label
             htmlFor="job-description"
@@ -612,11 +612,9 @@ export function BriefPanel({
           spellCheck={false}
           style={{
             fieldSizing: "fixed",
-            height: "210px",
             minHeight: "210px",
-            maxHeight: "260px",
           }}
-          className="scroll-slim block w-full resize-none overflow-y-auto rounded-lg border border-input bg-background px-3.5 py-3 text-sm leading-relaxed text-foreground shadow-none [field-sizing:fixed] placeholder:text-muted-foreground/75 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/12"
+          className="scroll-slim block w-full flex-1 resize-none overflow-y-auto rounded-lg border border-input bg-background px-3.5 py-3 text-sm leading-relaxed text-foreground shadow-none [field-sizing:fixed] placeholder:text-muted-foreground/75 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/12"
         />
 
         <div className="mt-1.5 flex shrink-0 items-center justify-between gap-2 text-[11px] text-muted-foreground">
@@ -768,7 +766,7 @@ export function BriefPanel({
         </Collapsible>
 
         {(error || status !== "idle") && (
-          <div className="mt-3 space-y-3">
+          <div className="mt-3 shrink-0 space-y-3">
             {error &&
               (() => {
                 const friendly = describePipelineError(error, runMode);
