@@ -540,7 +540,8 @@ export function ProfileEditorModal({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [serverErrors, setServerErrors] = useState<ProfileValidationError[]>([]);
   const [serverValidatedOk, setServerValidatedOk] = useState(false);
-  const [showSkillsPreview, setShowSkillsPreview] = useState(true);
+  const [showValidation, setShowValidation] = useState(false);
+  const [showSkillsPreview, setShowSkillsPreview] = useState(false);
 
   // Import draft state
   const [showImporter, setShowImporter] = useState(false);
@@ -562,6 +563,8 @@ export function ProfileEditorModal({
     setLoadError(null);
     setServerErrors([]);
     setServerValidatedOk(false);
+    setShowValidation(false);
+    setShowSkillsPreview(false);
     setDraftBanner(null);
     setImportText("");
     setImportPdfFile(null);
@@ -592,15 +595,19 @@ export function ProfileEditorModal({
   }, [open, mode, profileId]);
 
   const clientErrors = useMemo(() => validateProfileClient(profile), [profile]);
+  const visibleClientErrors = useMemo(
+    () => (showValidation ? clientErrors : []),
+    [showValidation, clientErrors],
+  );
   const errorByField = useMemo(() => {
     const map = new Map<string, string>();
-    for (const err of [...clientErrors, ...serverErrors]) {
+    for (const err of [...visibleClientErrors, ...serverErrors]) {
       if (err.field && !map.has(err.field)) {
         map.set(err.field, err.message);
       }
     }
     return map;
-  }, [clientErrors, serverErrors]);
+  }, [visibleClientErrors, serverErrors]);
 
   const fieldError = (field: string) => errorByField.get(field);
 
@@ -648,6 +655,7 @@ export function ProfileEditorModal({
   }, [importPdfFile, importText, model, provider]);
 
   const handleValidateServer = useCallback(async () => {
+    setShowValidation(true);
     setValidating(true);
     setServerValidatedOk(false);
     try {
@@ -672,6 +680,7 @@ export function ProfileEditorModal({
   }, [profile]);
 
   const handleSave = useCallback(async () => {
+    setShowValidation(true);
     if (clientErrors.length > 0) {
       toast.error(clientErrors[0].message);
       return;
@@ -952,7 +961,7 @@ export function ProfileEditorModal({
     }));
   };
 
-  const allErrors = [...clientErrors, ...serverErrors];
+  const allErrors = [...visibleClientErrors, ...serverErrors];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1805,7 +1814,7 @@ export function ProfileEditorModal({
               <TabsContent value="skills" className="mt-3 space-y-3">
                 <div className="flex items-center justify-between">
                   <p className="text-xs text-muted-foreground">
-                    Gestioná `skill_entries` con categoría, nivel de evidencia y
+                    Gestioná tus habilidades con categoría, nivel de evidencia y
                     sinónimos.
                   </p>
                   <Button
@@ -2369,7 +2378,7 @@ export function ProfileEditorModal({
               type="button"
               size="sm"
               onClick={() => void handleSave()}
-              disabled={loading || saving || clientErrors.length > 0}
+              disabled={loading || saving}
               className="gap-1.5"
             >
               {saving && <Loader2 className="size-3.5 animate-spin" />}
