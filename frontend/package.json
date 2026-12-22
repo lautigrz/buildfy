@@ -3,12 +3,10 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "main": "electron/main.cjs",
   "scripts": {
-    "dev": "concurrently -k -s first \"vite\" \"wait-on tcp:5173 && cross-env CV_AGENT_DEV=1 electron .\"",
-    "dev:web": "concurrently -k -s first \"cd .. && .\\.venv\\Scripts\\python.exe -m src.server\" \"vite\"",
+    "dev": "concurrently -k -s first \"cd .. && .\\.venv\\Scripts\\python.exe -m src.server\" \"vite\"",
+    "dev:ui": "vite",
     "build": "tsc -b && vite build",
-    "start": "electron .",
     "lint": "oxlint",
     "preview": "vite preview"
   },
@@ -33,13 +31,9 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
     "concurrently": "^10.0.6",
-    "cross-env": "^10.1.0",
-    "electron": "^45.2.1",
     "oxlint": "^1.89.0",
-    "playwright-core": "^1.64.1",
     "shadcn": "^4.23.0",
     "typescript": "~7.0.2",
-    "vite": "^8.3.5",
-    "wait-on": "^9.5.1"
+    "vite": "^8.3.5"
   }
 }

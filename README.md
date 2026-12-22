@@ -27,9 +27,9 @@ Adaptar un CV manualmente para cada aviso lleva tiempo y suele romper el formato
 flowchart LR
     subgraph Interfaces
         CLI["CLI\npython -m src.main"]
-        UI["Frontend React + Vite\n(Electron o Web)"]
-        Bridge["Electron IPC (main.cjs)\no HTTP/SSE (src/server.py)"]
-        UI --> Bridge
+        UI["Frontend React + Vite\n(Web)"]
+        Server["Servidor local HTTP/SSE\n(src/server.py)"]
+        UI --> Server
     end
 
     subgraph Pipeline["Pipeline Python (src/)"]
@@ -44,7 +44,7 @@ flowchart LR
     end
 
     CLI --> Inputs
-    Bridge --> CLI
+    Server --> Inputs
     Render -->|"Preview temporal\n(se borra si no se descarga)"| UI
     UI -->|"Guardar con nombre\n+ chequeo de reemplazo"| Out["CV_OUTPUT_DIR\n(default: output/)"]
 ```
@@ -69,8 +69,7 @@ flowchart LR
    - `judge.py` evalúa el texto del PDF contra el aviso con una rúbrica de 100 puntos (`must_have` 40, experiencia 25, keywords/herramientas 20, claridad/rubro 15) y aplica topes determinísticos (máx. 65 con 1 excluyente faltante, máx. 45 con 2+, máx. 40 si falla un chequeo técnico duro).
    - `feedback.py` explica qué proyectos, habilidades y experiencias se priorizaron y qué quedó fuera.
 5. **Interfaces (`frontend/`, `src/server.py`, `src/samples.py`)**
-   - **Escritorio (Electron):** `frontend/electron/main.cjs` invoca el CLI por subprocess sin servidor HTTP y recibe progreso en tiempo real vía `@@PROGRESS`.
-   - **Web local:** `src/server.py` expone la misma API por HTTP/SSE y sirve el build estático de React.
+   - **Web local:** `src/server.py` expone la API por HTTP/SSE (con progreso en tiempo real vía SSE) y sirve el build estático de la interfaz React + Vite (`frontend/`).
    - **Catálogo de ejemplos:** `src/samples.py` lista y carga los escenarios de prueba de `jobs/*.txt`.
 
 ---
@@ -115,8 +114,7 @@ buildfy/
 │   ├── feedback.py                   # explicación de selección y omisiones
 │   └── env.py                        # cargador liviano de .env
 ├── frontend/
-│   ├── electron/                     # main.cjs + preload.cjs (puente IPC <-> Python)
-│   └── src/                          # React + TypeScript + Tailwind + shadcn/ui
+│   └── src/                          # React + Vite + TypeScript + Tailwind + shadcn/ui
 ├── tests/                            # suite Pytest (172 tests)
 └── output/                           # carpeta de salida por defecto (gitignored)
 ```
@@ -126,7 +124,7 @@ buildfy/
 ## Requisitos e instalación
 
 - **Python 3.11+**
-- **Node.js 20.19+ o 22.12+** (para la UI React/Electron)
+- **Node.js 20.19+ o 22.12+** (para la UI React / Vite)
 - Una API key de **Gemini**, **Anthropic**, **OpenAI**, **DeepSeek** u **OpenRouter** (o `CV_BASE_URL` local compatible con OpenAI).
 - **Typst** ya viene incluido mediante el paquete Python `typst` (el CLI es opcional como fallback).
 
@@ -136,7 +134,7 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
 
-# Frontend React / Electron
+# Frontend React / Vite
 cd frontend
 npm install
 ```
@@ -166,22 +164,16 @@ Creá un archivo `.env` en la raíz del proyecto (ignorado por git) o exportá l
 
 ## Uso
 
-### 1. Interfaz de escritorio (Electron)
+### 1. Interfaz web local (navegador)
+
+Para desarrollo (levanta en paralelo el servidor Python `src.server` y Vite con recarga en caliente):
 
 ```powershell
 cd frontend
 npm run dev
 ```
 
-Para compilar y correr la versión empaquetada:
-
-```powershell
-cd frontend
-npm run build
-npm start
-```
-
-### 2. Modo web local (navegador)
+Para compilar y correr el build local de producción servido directamente por Python:
 
 ```powershell
 cd frontend
@@ -192,7 +184,7 @@ python -m src.server --port 8000
 
 Abrí `http://127.0.0.1:8000` en tu navegador.
 
-### 3. Línea de comandos (CLI)
+### 2. Línea de comandos (CLI)
 
 Invocá siempre desde la raíz del repositorio con `-m src.main`:
 
@@ -214,7 +206,7 @@ Flags principales: `--job`, `--out`, `--profile`, `--template <id|ruta>`, `--sch
 
 Códigos de salida: `0` = ATS técnico pass, `1` = PDF generado con observaciones ATS, `2` = error de pipeline.
 
-### 4. Perfiles v2 y migración (`profile-upgrade`)
+### 3. Perfiles v2 y migración (`profile-upgrade`)
 
 `buildfy` mantiene compatibilidad con perfiles **v1**, pero recomienda el formato **`Profile` v2** (`"schema_version": 2`, ver plantilla en `data/profile.example.json`), que incorpora:
 
@@ -237,7 +229,7 @@ python -m src.main profile-upgrade data/profile.json --check
 
 Si no pasás `--out`, `--in-place` ni `--check`, imprime el JSON v2 por `stdout` y el resumen en `stderr`.
 
-### 5. Editar el CV generado
+### 4. Editar el CV generado
 
 Podés ajustar manualmente el JSON del `TailoredCV` generado (por ejemplo el resumen, bullets o habilidades) y recompilar el PDF y el chequeo ATS técnico sin volver a llamar al LLM:
 

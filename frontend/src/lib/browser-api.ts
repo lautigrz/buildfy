@@ -391,5 +391,5 @@ export const browserCvAgentApi: CvAgentApi = {
 };
 
 export function getCvAgentApi(): CvAgentApi {
-  return window.cvAgent ?? browserCvAgentApi;
+  return browserCvAgentApi;
 }

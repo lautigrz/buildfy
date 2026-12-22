@@ -1,46 +1,53 @@
-# CV / Atelier — interfaz
+# buildfy — interfaz web
 
-Frontend de escritorio para el pipeline de CV. React + Vite + Tailwind + shadcn/ui.
-Electron lanza la CLI de Python por subprocess; no hay servidor HTTP.
+Interfaz web local para el pipeline de generación de CVs de **buildfy**, construida con **React + Vite + TypeScript + Tailwind CSS + shadcn/ui**.
 
-Requiere Node.js 20.19+ o 22.12+ y el `.venv` de Python ya instalado en `cv-agent/`.
+El frontend se comunica con el servidor local de Python (`python -m src.server`) a través de HTTP y eventos **SSE** (Server-Sent Events) para recibir el progreso en tiempo real.
+
+## Requisitos
+
+- **Node.js 20.19+ o 22.12+** (y `npm`)
+- Entorno virtual `.venv` de Python instalado en la raíz del repositorio (`python -m pip install -e ".[dev]"`)
+
+## Instalación
+
+```powershell
+cd frontend
+npm install
+```
 
 ## Desarrollo
 
-Desde `cv-agent/`:
+Para levantar el servidor Python (`src.server`) y Vite en paralelo con recarga en caliente:
 
 ```powershell
-$env:GEMINI_API_KEY = "..."
 cd frontend
-npm install
 npm run dev
 ```
 
-`npm run dev` levanta Vite en `http://localhost:5173` y abre Electron. La ventana
-hereda las variables de entorno de la terminal que la inicia.
-
-## Build
+Si ya tenés corriendo el servidor backend por separado y solo querés iniciar Vite:
 
 ```powershell
+cd frontend
+npm run dev:ui
+```
+
+## Build de producción / uso local
+
+Compilá el bundle estático y servilo desde el servidor local de Python:
+
+```powershell
+cd frontend
 npm run build
-npm start
+cd ..
+python -m src.server --port 8000
 ```
 
-`npm start` carga `dist/index.html` y usa el Python del `.venv` del proyecto.
-Si el entorno está en otra ruta:
+Luego abrí `http://127.0.0.1:8000` en tu navegador.
+
+## Lint
 
 ```powershell
-$env:CV_AGENT_PYTHON = "C:\ruta\python.exe"
-$env:CV_AGENT_ROOT = "C:\ruta\cv-agent"
+cd frontend
+npm run lint
 ```
-
-## Verificación
-
-Con el build hecho:
-
-```powershell
-node scripts/smoke-check.cjs   # carga la app y el ejemplo, sin llamar al LLM
-node scripts/visual-check.cjs  # genera un CV real y capturas desktop/mobile
-```
-
-Las capturas quedan en `artifacts/` (ignorado por git).
