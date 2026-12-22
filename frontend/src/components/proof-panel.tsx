@@ -6,7 +6,6 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
-  LayoutGrid,
   LayoutTemplate,
   Loader2,
   PencilLine,
@@ -39,7 +38,6 @@ interface ProofPanelProps {
   templates?: CvTemplateOption[];
   templateId?: string;
   onQuickTemplateChange?: (nextId: string) => void;
-  onOpenTemplateGallery?: () => void;
   hasPreAnalysis?: boolean;
   onShowPreAnalysis?: () => void;
   result: CvResult | null;
@@ -62,7 +60,6 @@ export function ProofPanel({
   templates,
   templateId,
   onQuickTemplateChange,
-  onOpenTemplateGallery,
   hasPreAnalysis = false,
   onShowPreAnalysis,
   result,
@@ -142,7 +139,7 @@ export function ProofPanel({
                   onChange={(event) => onQuickTemplateChange(event.target.value)}
                   disabled={isGenerating || isAnalyzing || isRerendering}
                   title="Cambiar plantilla al instante sin usar el LLM"
-                  className="h-8 max-w-[170px] appearance-none rounded-lg border border-input bg-background pr-6 pl-7 text-xs text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50"
+                  className="h-8 max-w-[140px] appearance-none rounded-lg border border-input bg-background pr-6 pl-7 text-xs text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:opacity-50 xl:max-w-[165px]"
                 >
                   {templates.map((tpl) => (
                     <option key={tpl.id} value={tpl.id}>
@@ -156,7 +153,28 @@ export function ProofPanel({
                 />
               </div>
             )}
-          {canEdit && onOpenTemplateGallery && (
+          {onEdit && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant={isEditing ? "secondary" : "outline"}
+                  size="icon"
+                  disabled={!canEdit || isGenerating || isAnalyzing || isRerendering}
+                  className={cn(
+                    "btn-press size-8 shrink-0 rounded-lg",
+                    isEditing && "border-primary/40 bg-secondary",
+                  )}
+                  onClick={onEdit}
+                  aria-label="Editar CV"
+                >
+                  <PencilLine className="size-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Editar CV</TooltipContent>
+            </Tooltip>
+          )}
+          {hasPreAnalysis && onShowPreAnalysis && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -164,43 +182,14 @@ export function ProofPanel({
                   variant="outline"
                   size="icon"
                   className="btn-press size-8 shrink-0 rounded-lg"
-                  onClick={onOpenTemplateGallery}
-                  disabled={isGenerating || isAnalyzing || isRerendering}
-                  aria-label="Ver galería de plantillas"
+                  onClick={onShowPreAnalysis}
+                  aria-label="Ver pre-análisis"
                 >
-                  <LayoutGrid className="size-3.5" />
+                  <ScanSearch className="size-3.5" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>Ver galería de plantillas</TooltipContent>
+              <TooltipContent>Ver pre-análisis</TooltipContent>
             </Tooltip>
-          )}
-          {onEdit && (
-            <Button
-              type="button"
-              variant={isEditing ? "secondary" : "outline"}
-              size="sm"
-              disabled={!canEdit || isGenerating || isAnalyzing || isRerendering}
-              className={cn(
-                "btn-press h-8 shrink-0 gap-1.5 rounded-lg px-2.5 text-xs",
-                isEditing && "border-primary/40 bg-secondary font-medium",
-              )}
-              onClick={onEdit}
-            >
-              <PencilLine className="size-3.5" />
-              Editar CV
-            </Button>
-          )}
-          {hasPreAnalysis && onShowPreAnalysis && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="btn-press h-8 shrink-0 gap-1.5 rounded-lg px-2.5 text-xs"
-              onClick={onShowPreAnalysis}
-            >
-              <ScanSearch className="size-3.5" />
-              Pre-análisis
-            </Button>
           )}
           <Tooltip>
             <TooltipTrigger asChild>
@@ -255,7 +244,7 @@ export function ProofPanel({
               disabled={!hasPdf}
               maxLength={120}
               spellCheck={false}
-              className="min-w-0 flex-1 bg-transparent px-2.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-50 sm:w-40 sm:flex-none"
+              className="min-w-0 flex-1 bg-transparent px-2.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-50 sm:w-28 sm:flex-none xl:w-36"
             />
             <span className="shrink-0 border-l border-border bg-muted/50 px-2 py-1 font-mono text-[11px] text-muted-foreground">
               .pdf
@@ -270,7 +259,8 @@ export function ProofPanel({
             disabled={!hasPdf}
           >
             <Download className="size-3.5" />
-            Descargar PDF
+            <span>Descargar</span>
+            <span className="hidden xl:inline">PDF</span>
           </Button>
         </div>
       </div>

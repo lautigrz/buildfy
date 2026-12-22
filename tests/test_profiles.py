@@ -84,6 +84,34 @@ def test_read_profile_data_returns_entry_and_validated_dict(tmp_path: Path) -> N
     assert entry.name == "Ana Pérez"
     assert payload["personal"]["email"] == "ana@example.com"
     assert payload["summary_base"] == "Desarrolladora backend."
+    assert payload["schema_version"] == 2
+
+
+def test_read_profile_data_hydrates_v1_skills_into_skill_entries(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "data" / "profile.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "personal": {"name": "Ana Pérez", "email": "ana@example.com"},
+                "summary_base": "Backend con Python y FastAPI.",
+                "skills": {
+                    "languages": ["Python"],
+                    "frameworks": ["FastAPI"],
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    _, payload = read_profile_data(None, tmp_path)
+
+    assert payload["schema_version"] == 2
+    names = {skill["name"] for skill in payload["skill_entries"]}
+    assert {"Python", "FastAPI"} <= names
 
 
 def test_validate_profile_data_reports_valid_and_invalid_fields() -> None:

@@ -1550,7 +1550,6 @@ export default function App() {
               templates={templates}
               templateId={templateId}
               onQuickTemplateChange={handleQuickTemplateChange}
-              onOpenTemplateGallery={() => setTemplateGalleryOpen(true)}
               hasPreAnalysis={Boolean(preAnalysis)}
               onShowPreAnalysis={() => setRightView("analysis")}
               result={result}

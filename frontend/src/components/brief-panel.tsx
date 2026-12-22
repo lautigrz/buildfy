@@ -495,7 +495,7 @@ export function BriefPanel({
         )}
       </div>
 
-      {/* Main flexible workspace: fixed-height textarea + natural scroll for advanced options */}
+      {/* Main scrollable workspace: textarea adapts to available height (min 210px) and container scrolls on overflow */}
       <div className="scroll-slim flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-3.5 pb-4 sm:px-5">
         <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
           <label
@@ -610,8 +610,11 @@ export function BriefPanel({
           onChange={(event) => onJobTextChange(event.target.value)}
           placeholder="Pegá acá la descripción completa del puesto (requisitos, responsabilidades, tecnologías)…"
           spellCheck={false}
-          style={{ fieldSizing: "fixed" }}
-          className="scroll-slim h-[210px] min-h-[180px] max-h-[260px] shrink-0 resize-none overflow-y-auto rounded-lg border border-input bg-background px-3.5 py-3 text-sm leading-relaxed text-foreground shadow-none [field-sizing:fixed] placeholder:text-muted-foreground/75 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/12"
+          style={{
+            fieldSizing: "fixed",
+            minHeight: "210px",
+          }}
+          className="scroll-slim block w-full flex-1 resize-none overflow-y-auto rounded-lg border border-input bg-background px-3.5 py-3 text-sm leading-relaxed text-foreground shadow-none [field-sizing:fixed] placeholder:text-muted-foreground/75 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/12"
         />
 
         <div className="mt-1.5 flex shrink-0 items-center justify-between gap-2 text-[11px] text-muted-foreground">
@@ -761,9 +764,59 @@ export function BriefPanel({
             </div>
           </CollapsibleContent>
         </Collapsible>
+
+        {(error || status !== "idle") && (
+          <div className="mt-3 shrink-0 space-y-3">
+            {error &&
+              (() => {
+                const friendly = describePipelineError(error, runMode);
+                return (
+                  <Alert
+                    variant="destructive"
+                    className="animate-enter scroll-slim max-h-40 shrink-0 overflow-y-auto rounded-lg border-destructive/25 bg-destructive-soft text-foreground"
+                  >
+                    <CircleAlert className="size-4 text-destructive" />
+                    <AlertTitle className="text-xs font-semibold">
+                      {friendly.title}
+                    </AlertTitle>
+                    <AlertDescription className="mt-1 space-y-1.5 text-xs leading-relaxed break-words text-muted-foreground [&_p:not(:last-child)]:mb-0">
+                      <p>{friendly.summary}</p>
+                      {friendly.actionHint && (
+                        <p className="font-medium text-foreground">
+                          {friendly.actionHint}
+                        </p>
+                      )}
+                      {friendly.showTechnicalDetails && (
+                        <details className="pt-0.5">
+                          <summary className="cursor-pointer text-[11px] font-medium text-foreground">
+                            Detalle técnico
+                          </summary>
+                          <pre className="mt-1 max-h-36 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-muted-foreground">
+                            {error}
+                          </pre>
+                        </details>
+                      )}
+                    </AlertDescription>
+                  </Alert>
+                );
+              })()}
+
+            <GenerationStatus
+              status={status}
+              stage={stage}
+              runMode={runMode}
+              stageHistory={stageHistory}
+              stageMessage={stageMessage}
+              modelLabel={modelLabel}
+              hasCompany={Boolean(companyName.trim() || companyUrl.trim())}
+              useJudge={useJudge}
+              atsPassed={atsPassed}
+            />
+          </div>
+        )}
       </div>
 
-      {/* Sticky action & progress footer: always visible without scrolling */}
+      {/* Sticky action footer: always compact and visible without shrinking the brief area */}
       <div className="shrink-0 border-t border-border bg-card px-4 py-3 sm:px-5">
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -816,56 +869,6 @@ export function BriefPanel({
             </Button>
           )}
         </div>
-
-        {(error || status !== "idle") && (
-          <div className="scroll-slim mt-3 flex max-h-[36vh] flex-col gap-3 overflow-y-auto pr-0.5">
-            {error &&
-              (() => {
-                const friendly = describePipelineError(error, runMode);
-                return (
-                  <Alert
-                    variant="destructive"
-                    className="animate-enter scroll-slim max-h-40 shrink-0 overflow-y-auto rounded-lg border-destructive/25 bg-destructive-soft text-foreground"
-                  >
-                    <CircleAlert className="size-4 text-destructive" />
-                    <AlertTitle className="text-xs font-semibold">
-                      {friendly.title}
-                    </AlertTitle>
-                    <AlertDescription className="mt-1 space-y-1.5 text-xs leading-relaxed break-words text-muted-foreground [&_p:not(:last-child)]:mb-0">
-                      <p>{friendly.summary}</p>
-                      {friendly.actionHint && (
-                        <p className="font-medium text-foreground">
-                          {friendly.actionHint}
-                        </p>
-                      )}
-                      {friendly.showTechnicalDetails && (
-                        <details className="pt-0.5">
-                          <summary className="cursor-pointer text-[11px] font-medium text-foreground">
-                            Detalle técnico
-                          </summary>
-                          <pre className="mt-1 max-h-36 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-muted-foreground">
-                            {error}
-                          </pre>
-                        </details>
-                      )}
-                    </AlertDescription>
-                  </Alert>
-                );
-              })()}
-
-            <GenerationStatus
-              status={status}
-              stage={stage}
-              runMode={runMode}
-              stageHistory={stageHistory}
-              stageMessage={stageMessage}
-              modelLabel={modelLabel}
-              hasCompany={Boolean(companyName.trim() || companyUrl.trim())}
-              useJudge={useJudge}
-              atsPassed={atsPassed}
-            />
-          </div>
-        )}
       </div>
     </section>
   );

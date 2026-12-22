@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   FileUp,
   Loader2,
   Plus,
@@ -184,6 +186,88 @@ function splitCommaList(value: string): string[] {
 
 function joinCommaList(items?: string[] | null): string {
   return (items ?? []).join(", ");
+}
+
+function CommaListInput({
+  value,
+  onChange,
+  className,
+  placeholder,
+}: {
+  value?: string[] | null;
+  onChange: (items: string[]) => void;
+  className?: string;
+  placeholder?: string;
+}) {
+  const formatted = joinCommaList(value);
+  const [draft, setDraft] = useState(formatted);
+  const [focused, setFocused] = useState(false);
+
+  return (
+    <input
+      type="text"
+      value={focused ? draft : formatted}
+      onFocus={() => {
+        setDraft(formatted);
+        setFocused(true);
+      }}
+      onBlur={() => {
+        setFocused(false);
+        const parsed = splitCommaList(draft);
+        setDraft(joinCommaList(parsed));
+        onChange(parsed);
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        onChange(splitCommaList(raw));
+      }}
+      className={className}
+      placeholder={placeholder}
+    />
+  );
+}
+
+function LinesListTextarea({
+  value,
+  onChange,
+  rows,
+  className,
+  placeholder,
+}: {
+  value?: string[] | null;
+  onChange: (items: string[]) => void;
+  rows?: number;
+  className?: string;
+  placeholder?: string;
+}) {
+  const formatted = (value ?? []).join("\n");
+  const [draft, setDraft] = useState(formatted);
+  const [focused, setFocused] = useState(false);
+
+  return (
+    <Textarea
+      value={focused ? draft : formatted}
+      onFocus={() => {
+        setDraft(formatted);
+        setFocused(true);
+      }}
+      onBlur={() => {
+        setFocused(false);
+        const parsed = readTextListFromLines(draft);
+        setDraft(parsed.join("\n"));
+        onChange(parsed);
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        onChange(readTextListFromLines(raw));
+      }}
+      rows={rows}
+      className={className}
+      placeholder={placeholder}
+    />
+  );
 }
 
 function validateProfileClient(profile: ProfileData): ProfileValidationError[] {
@@ -456,6 +540,8 @@ export function ProfileEditorModal({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [serverErrors, setServerErrors] = useState<ProfileValidationError[]>([]);
   const [serverValidatedOk, setServerValidatedOk] = useState(false);
+  const [showValidation, setShowValidation] = useState(false);
+  const [showSkillsPreview, setShowSkillsPreview] = useState(false);
 
   // Import draft state
   const [showImporter, setShowImporter] = useState(false);
@@ -477,6 +563,8 @@ export function ProfileEditorModal({
     setLoadError(null);
     setServerErrors([]);
     setServerValidatedOk(false);
+    setShowValidation(false);
+    setShowSkillsPreview(false);
     setDraftBanner(null);
     setImportText("");
     setImportPdfFile(null);
@@ -507,15 +595,19 @@ export function ProfileEditorModal({
   }, [open, mode, profileId]);
 
   const clientErrors = useMemo(() => validateProfileClient(profile), [profile]);
+  const visibleClientErrors = useMemo(
+    () => (showValidation ? clientErrors : []),
+    [showValidation, clientErrors],
+  );
   const errorByField = useMemo(() => {
     const map = new Map<string, string>();
-    for (const err of [...clientErrors, ...serverErrors]) {
+    for (const err of [...visibleClientErrors, ...serverErrors]) {
       if (err.field && !map.has(err.field)) {
         map.set(err.field, err.message);
       }
     }
     return map;
-  }, [clientErrors, serverErrors]);
+  }, [visibleClientErrors, serverErrors]);
 
   const fieldError = (field: string) => errorByField.get(field);
 
@@ -563,6 +655,7 @@ export function ProfileEditorModal({
   }, [importPdfFile, importText, model, provider]);
 
   const handleValidateServer = useCallback(async () => {
+    setShowValidation(true);
     setValidating(true);
     setServerValidatedOk(false);
     try {
@@ -587,6 +680,7 @@ export function ProfileEditorModal({
   }, [profile]);
 
   const handleSave = useCallback(async () => {
+    setShowValidation(true);
     if (clientErrors.length > 0) {
       toast.error(clientErrors[0].message);
       return;
@@ -723,7 +817,7 @@ export function ProfileEditorModal({
     };
     setProfile((prev) => ({
       ...prev,
-      skill_entries: [...prev.skill_entries, next],
+      skill_entries: [next, ...prev.skill_entries],
     }));
   };
 
@@ -867,7 +961,7 @@ export function ProfileEditorModal({
     }));
   };
 
-  const allErrors = [...clientErrors, ...serverErrors];
+  const allErrors = [...visibleClientErrors, ...serverErrors];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -876,9 +970,7 @@ export function ProfileEditorModal({
           <div className="flex flex-wrap items-center justify-between gap-2 pr-7">
             <div>
               <DialogTitle className="text-base font-semibold">
-                {isEditing
-                  ? "Editar perfil (CV Madre v2)"
-                  : "Nuevo perfil (CV Madre v2)"}
+                {isEditing ? "Editar perfil" : "Nuevo perfil"}
               </DialogTitle>
               <DialogDescription className="text-xs">
                 Editá tus datos estructurados o importá un CV existente para
@@ -1468,20 +1560,12 @@ export function ProfileEditorModal({
                                 className={INPUT_CLASS}
                                 placeholder="Descripción de la responsabilidad..."
                               />
-                              <input
-                                type="text"
-                                value={joinCommaList(resp.tags)}
-                                onChange={(e) => {
+                              <CommaListInput
+                                value={resp.tags}
+                                onChange={(tags) => {
                                   const next = exp.responsibilities.map(
                                     (r, i) =>
-                                      i === rIdx
-                                        ? {
-                                            ...r,
-                                            tags: splitCommaList(
-                                              e.target.value,
-                                            ),
-                                          }
-                                        : r,
+                                      i === rIdx ? { ...r, tags } : r,
                                   );
                                   updateExperience(idx, {
                                     responsibilities: next,
@@ -1553,36 +1637,22 @@ export function ProfileEditorModal({
                                 className={INPUT_CLASS}
                                 placeholder="Logro concreto..."
                               />
-                              <input
-                                type="text"
-                                value={joinCommaList(ach.tags)}
-                                onChange={(e) => {
+                              <CommaListInput
+                                value={ach.tags}
+                                onChange={(tags) => {
                                   const next = exp.achievements.map((a, i) =>
-                                    i === aIdx
-                                      ? {
-                                          ...a,
-                                          tags: splitCommaList(e.target.value),
-                                        }
-                                      : a,
+                                    i === aIdx ? { ...a, tags } : a,
                                   );
                                   updateExperience(idx, { achievements: next });
                                 }}
                                 className={INPUT_CLASS}
                                 placeholder="Tags"
                               />
-                              <input
-                                type="text"
-                                value={joinCommaList(ach.metrics)}
-                                onChange={(e) => {
+                              <CommaListInput
+                                value={ach.metrics}
+                                onChange={(metrics) => {
                                   const next = exp.achievements.map((a, i) =>
-                                    i === aIdx
-                                      ? {
-                                          ...a,
-                                          metrics: splitCommaList(
-                                            e.target.value,
-                                          ),
-                                        }
-                                      : a,
+                                    i === aIdx ? { ...a, metrics } : a,
                                   );
                                   updateExperience(idx, { achievements: next });
                                 }}
@@ -1711,13 +1781,10 @@ export function ProfileEditorModal({
                           <label className={LABEL_CLASS}>
                             Tecnologías (separadas por coma)
                           </label>
-                          <input
-                            type="text"
-                            value={joinCommaList(proj.technologies)}
-                            onChange={(e) =>
-                              updateProject(idx, {
-                                technologies: splitCommaList(e.target.value),
-                              })
+                          <CommaListInput
+                            value={proj.technologies}
+                            onChange={(technologies) =>
+                              updateProject(idx, { technologies })
                             }
                             className={INPUT_CLASS}
                             placeholder="React, TypeScript, PostgreSQL"
@@ -1727,14 +1794,10 @@ export function ProfileEditorModal({
                           <label className={LABEL_CLASS}>
                             Puntos destacados (uno por línea)
                           </label>
-                          <Textarea
-                            value={(proj.highlights ?? []).join("\n")}
-                            onChange={(e) =>
-                              updateProject(idx, {
-                                highlights: readTextListFromLines(
-                                  e.target.value,
-                                ),
-                              })
+                          <LinesListTextarea
+                            value={proj.highlights}
+                            onChange={(highlights) =>
+                              updateProject(idx, { highlights })
                             }
                             rows={2}
                             className="resize-none text-xs"
@@ -1751,7 +1814,7 @@ export function ProfileEditorModal({
               <TabsContent value="skills" className="mt-3 space-y-3">
                 <div className="flex items-center justify-between">
                   <p className="text-xs text-muted-foreground">
-                    Gestioná `skill_entries` con categoría, nivel de evidencia y
+                    Gestioná tus habilidades con categoría, nivel de evidencia y
                     sinónimos.
                   </p>
                   <Button
@@ -1767,20 +1830,49 @@ export function ProfileEditorModal({
                 </div>
 
                 {profile.skill_entries.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 rounded-lg border border-border bg-muted/20 p-2.5">
-                    {profile.skill_entries.map((entry, idx) => (
-                      <Badge
-                        key={idx}
-                        variant={
-                          entry.proficiency === "proven"
-                            ? "default"
-                            : "secondary"
-                        }
-                        className="text-[11px]"
+                  <div className="rounded-lg border border-border bg-muted/20 p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-muted-foreground">
+                        Resumen de habilidades ({profile.skill_entries.length})
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setShowSkillsPreview((prev) => !prev)}
+                        className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                        aria-expanded={showSkillsPreview}
                       >
-                        {entry.name || "Sin nombre"} · {entry.category}
-                      </Badge>
-                    ))}
+                        {showSkillsPreview ? (
+                          <>
+                            <ChevronUp className="size-3" />
+                            Ocultar
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown className="size-3" />
+                            Mostrar
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                    {showSkillsPreview && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {profile.skill_entries.map((entry, idx) => (
+                          <Badge
+                            key={idx}
+                            variant={
+                              entry.proficiency === "proven"
+                                ? "default"
+                                : "secondary"
+                            }
+                            className="text-[11px]"
+                          >
+                            {entry.name || "Sin nombre"} · {entry.category}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1851,13 +1943,10 @@ export function ProfileEditorModal({
                             <label className={LABEL_CLASS}>
                               Sinónimos (coma)
                             </label>
-                            <input
-                              type="text"
-                              value={joinCommaList(entry.synonyms)}
-                              onChange={(e) =>
-                                updateSkillEntry(idx, {
-                                  synonyms: splitCommaList(e.target.value),
-                                })
+                            <CommaListInput
+                              value={entry.synonyms}
+                              onChange={(synonyms) =>
+                                updateSkillEntry(idx, { synonyms })
                               }
                               className={INPUT_CLASS}
                               placeholder="TS, Typings"
@@ -2289,7 +2378,7 @@ export function ProfileEditorModal({
               type="button"
               size="sm"
               onClick={() => void handleSave()}
-              disabled={loading || saving || clientErrors.length > 0}
+              disabled={loading || saving}
               className="gap-1.5"
             >
               {saving && <Loader2 className="size-3.5 animate-spin" />}
