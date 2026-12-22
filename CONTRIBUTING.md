@@ -29,7 +29,7 @@ En Linux o macOS, activá el entorno con `source .venv/bin/activate`.
 
 Si querés probar la generación con un LLM, copiá `.env.example` a `.env` y completá al menos una API key (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` u `OPENROUTER_API_KEY`).
 
-### 2. Frontend (React / Electron)
+### 2. Frontend (React / Vite)
 
 ```powershell
 cd frontend

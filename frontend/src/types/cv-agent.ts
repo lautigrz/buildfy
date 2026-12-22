@@ -891,9 +891,3 @@ export interface CvAgentApi {
   revealPdf: () => Promise<{ ok: boolean; error?: string }>;
   onProgress: (callback: (event: ProgressEvent) => void) => () => void;
 }
-
-declare global {
-  interface Window {
-    cvAgent?: CvAgentApi;
-  }
-}

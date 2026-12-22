@@ -428,14 +428,6 @@ export default function App() {
 
   const refreshConfig = useCallback(async () => {
     const api = getCvAgentApi();
-    if (!api) {
-      setConfig({
-        ok: false,
-        error: "Abrí esta interfaz con Electron: npm run dev.",
-      });
-      setConfigLoading(false);
-      return;
-    }
 
     setConfigLoading(true);
     try {
@@ -761,7 +753,7 @@ export default function App() {
 
   useEffect(() => {
     const onBeforeUnload = () => {
-      if (!window.cvAgent && navigator.sendBeacon) {
+      if (navigator.sendBeacon) {
         navigator.sendBeacon("/api/pdf/discard");
       }
     };
@@ -874,10 +866,6 @@ export default function App() {
     }
 
     const api = getCvAgentApi();
-    if (!api) {
-      toast.error("Abrí la app con Electron para ejecutar el pipeline.");
-      return;
-    }
 
     const requestJobText = job;
     const requestProfileId = profileId;
@@ -1304,10 +1292,6 @@ export default function App() {
   const loadSample = useCallback(
     async (sample?: SampleJob) => {
       const api = getCvAgentApi();
-      if (!api) {
-        toast.error("Abrí la app con Electron para cargar el ejemplo.");
-        return;
-      }
       const text = await api.loadSample(sample?.id);
       if (!text) {
         toast.error("No se encontró el archivo de ejemplo.");
