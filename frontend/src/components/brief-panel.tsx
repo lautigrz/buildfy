@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -234,6 +234,16 @@ export function BriefPanel({
 }: BriefPanelProps) {
   const [samplesOpen, setSamplesOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const statusContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (status === "analyzing" || status === "generating" || error) {
+      statusContainerRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    }
+  }, [status, error]);
 
   const trimmed = jobText.trim();
   const words = trimmed ? trimmed.split(/\s+/).length : 0;
@@ -761,9 +771,62 @@ export function BriefPanel({
             </div>
           </CollapsibleContent>
         </Collapsible>
+
+        {(error || status !== "idle") && (
+          <div
+            ref={statusContainerRef}
+            className="mt-3 flex shrink-0 flex-col gap-3"
+          >
+            {error &&
+              (() => {
+                const friendly = describePipelineError(error, runMode);
+                return (
+                  <Alert
+                    variant="destructive"
+                    className="animate-enter scroll-slim max-h-40 shrink-0 overflow-y-auto rounded-lg border-destructive/25 bg-destructive-soft text-foreground"
+                  >
+                    <CircleAlert className="size-4 text-destructive" />
+                    <AlertTitle className="text-xs font-semibold">
+                      {friendly.title}
+                    </AlertTitle>
+                    <AlertDescription className="mt-1 space-y-1.5 text-xs leading-relaxed break-words text-muted-foreground [&_p:not(:last-child)]:mb-0">
+                      <p>{friendly.summary}</p>
+                      {friendly.actionHint && (
+                        <p className="font-medium text-foreground">
+                          {friendly.actionHint}
+                        </p>
+                      )}
+                      {friendly.showTechnicalDetails && (
+                        <details className="pt-0.5">
+                          <summary className="cursor-pointer text-[11px] font-medium text-foreground">
+                            Detalle técnico
+                          </summary>
+                          <pre className="mt-1 max-h-36 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-muted-foreground">
+                            {error}
+                          </pre>
+                        </details>
+                      )}
+                    </AlertDescription>
+                  </Alert>
+                );
+              })()}
+
+            <GenerationStatus
+              status={status}
+              stage={stage}
+              runMode={runMode}
+              stageHistory={stageHistory}
+              stageMessage={stageMessage}
+              modelLabel={modelLabel}
+              hasCompany={Boolean(companyName.trim() || companyUrl.trim())}
+              useJudge={useJudge}
+              atsPassed={atsPassed}
+            />
+          </div>
+        )}
       </div>
 
-      {/* Sticky action & progress footer: always visible without scrolling */}
+      {/* Sticky action footer: always compact and visible without shrinking the brief area */}
       <div className="shrink-0 border-t border-border bg-card px-4 py-3 sm:px-5">
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -816,56 +879,6 @@ export function BriefPanel({
             </Button>
           )}
         </div>
-
-        {(error || status !== "idle") && (
-          <div className="scroll-slim mt-3 flex max-h-[36vh] flex-col gap-3 overflow-y-auto pr-0.5">
-            {error &&
-              (() => {
-                const friendly = describePipelineError(error, runMode);
-                return (
-                  <Alert
-                    variant="destructive"
-                    className="animate-enter scroll-slim max-h-40 shrink-0 overflow-y-auto rounded-lg border-destructive/25 bg-destructive-soft text-foreground"
-                  >
-                    <CircleAlert className="size-4 text-destructive" />
-                    <AlertTitle className="text-xs font-semibold">
-                      {friendly.title}
-                    </AlertTitle>
-                    <AlertDescription className="mt-1 space-y-1.5 text-xs leading-relaxed break-words text-muted-foreground [&_p:not(:last-child)]:mb-0">
-                      <p>{friendly.summary}</p>
-                      {friendly.actionHint && (
-                        <p className="font-medium text-foreground">
-                          {friendly.actionHint}
-                        </p>
-                      )}
-                      {friendly.showTechnicalDetails && (
-                        <details className="pt-0.5">
-                          <summary className="cursor-pointer text-[11px] font-medium text-foreground">
-                            Detalle técnico
-                          </summary>
-                          <pre className="mt-1 max-h-36 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-muted-foreground">
-                            {error}
-                          </pre>
-                        </details>
-                      )}
-                    </AlertDescription>
-                  </Alert>
-                );
-              })()}
-
-            <GenerationStatus
-              status={status}
-              stage={stage}
-              runMode={runMode}
-              stageHistory={stageHistory}
-              stageMessage={stageMessage}
-              modelLabel={modelLabel}
-              hasCompany={Boolean(companyName.trim() || companyUrl.trim())}
-              useJudge={useJudge}
-              atsPassed={atsPassed}
-            />
-          </div>
-        )}
       </div>
     </section>
   );
