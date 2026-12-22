@@ -16,3 +16,4 @@ data/profiles/*.json
 .cache/
 data/*.db
 data/*.sqlite*
+docs/
