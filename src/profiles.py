@@ -196,10 +196,11 @@ def read_profile_data(
     identifier: str | None = None,
     root: Path | None = None,
 ) -> tuple[ProfileEntry, dict[str, Any]]:
-    """Resuelve un perfil, lo valida como Profile y devuelve (entry, dict)."""
+    """Resuelve un perfil, lo valida como Profile, lo normaliza a v2 en memoria y devuelve (entry, dict)."""
     path = resolve_profile(identifier, root)
     try:
         profile = Profile.model_validate_json(path.read_text(encoding="utf-8"))
+        profile = upgrade_profile_to_v2(profile)
     except (OSError, ValueError) as exc:
         raise ProfileStoreError(f"El perfil no es válido: {exc}") from exc
     entry = _entry_for_path(path, profile, root)
