@@ -3,6 +3,8 @@ import type {
   ConfigResponse,
   CvAgentApi,
   DoctorReport,
+  ExtensionConfigResponse,
+  ExtensionHandoffResponse,
   GenerateResponse,
   ImportDraftPayload,
   ImportDraftResponse,
@@ -132,6 +134,89 @@ export const browserCvAgentApi: CvAgentApi = {
   async getConfig(): Promise<ConfigResponse> {
     const res = await fetch("/api/config");
     return (await res.json()) as ConfigResponse;
+  },
+
+  async getExtensionConfig(): Promise<ExtensionConfigResponse> {
+    try {
+      const res = await fetch("/api/extension/config");
+      const data = (await res.json()) as ExtensionConfigResponse;
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: data.error ?? `Error HTTP ${res.status}`,
+        };
+      }
+      return data;
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "No se pudo leer la configuración de la extensión.",
+      };
+    }
+  },
+
+  async setActiveProfile(
+    profileId: string,
+  ): Promise<{ ok: boolean; active_profile?: string; error?: string }> {
+    try {
+      const res = await fetch("/api/extension/active-profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ profile: profileId }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        active_profile?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: data.error ?? `Error HTTP ${res.status}`,
+        };
+      }
+      return data;
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "No se pudo sincronizar el perfil activo.",
+      };
+    }
+  },
+
+  async getExtensionHandoff(
+    handoffId?: string,
+  ): Promise<ExtensionHandoffResponse> {
+    try {
+      const url = handoffId
+        ? `/api/extension/handoff?id=${encodeURIComponent(handoffId)}&consume=1`
+        : "/api/extension/handoff?latest=1&consume=1";
+      const res = await fetch(url);
+      const data = (await res.json()) as ExtensionHandoffResponse;
+      if (!res.ok) {
+        return {
+          ok: false,
+          handoff: null,
+          error: data.error ?? `Error HTTP ${res.status}`,
+        };
+      }
+      return data;
+    } catch (error) {
+      return {
+        ok: false,
+        handoff: null,
+        error:
+          error instanceof Error
+            ? error.message
+            : "No se pudo consultar el handoff de la extensión.",
+      };
+    }
   },
 
   async listProfiles(): Promise<ProfilesResponse> {

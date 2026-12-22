@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>buildfy — Analizador de ofertas</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="app">
+      <!-- Header -->
+      <header class="header">
+        <div class="brand">
+          <img src="icons/icon48.png" alt="buildfy" class="brand-icon" width="24" height="24" />
+          <div class="brand-text">
+            <h1 class="brand-title">buildfy</h1>
+            <span class="brand-subtitle">Analizador de ofertas</span>
+          </div>
+        </div>
+        <div class="header-actions">
+          <span id="connection-badge" class="status-badge status-checking" title="Estado de conexión con buildfy">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="connection-badge-text">Verificando…</span>
+          </span>
+          <button
+            id="settings-toggle"
+            type="button"
+            class="icon-btn"
+            aria-label="Configuración"
+            aria-expanded="false"
+            aria-controls="settings-panel"
+            title="Configuración"
+          >
+            ⚙
+          </button>
+        </div>
+      </header>
+
+      <!-- Collapsible Settings Panel -->
+      <section id="settings-panel" class="card settings-panel" hidden>
+        <div class="section-header">
+          <h2 class="section-title">Conexión local</h2>
+        </div>
+        <form id="settings-form" class="settings-form" novalidate>
+          <div class="field">
+            <label for="api-url-input" class="field-label">URL de buildfy (API)</label>
+            <input
+              id="api-url-input"
+              type="url"
+              class="input"
+              placeholder="http://127.0.0.1:8000"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+
+          <div class="field">
+            <label for="web-url-input" class="field-label">URL de la app web (opcional)</label>
+            <input
+              id="web-url-input"
+              type="url"
+              class="input"
+              placeholder="http://localhost:5173"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <p class="field-hint">Para desarrollo con Vite. Si se deja vacío, usa la URL de la API.</p>
+          </div>
+
+          <div class="field">
+            <label for="token-input" class="field-label">Token local</label>
+            <div class="input-with-action">
+              <input
+                id="token-input"
+                type="password"
+                class="input"
+                placeholder="Pegá tu token local"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button id="token-visibility-btn" type="button" class="btn-ghost-sm" aria-label="Mostrar u ocultar token">
+                Ver
+              </button>
+            </div>
+            <p class="field-hint">Copialo desde el botón Extensión en buildfy.</p>
+          </div>
+
+          <div class="settings-footer">
+            <button id="save-settings-btn" type="submit" class="btn btn-primary btn-sm">
+              Guardar y conectar
+            </button>
+            <span id="settings-feedback" class="inline-feedback" role="status" aria-live="polite"></span>
+          </div>
+        </form>
+      </section>
+
+      <!-- Global Feedback Banner -->
+      <div id="global-alert" class="alert" role="alert" hidden></div>
+
+      <!-- Detected Job Section -->
+      <section class="card job-section">
+        <div class="section-header">
+          <div class="pill-group">
+            <span id="portal-pill" class="portal-pill">Detectando…</span>
+            <span id="selection-pill" class="portal-pill portal-pill-selection" hidden>Selección</span>
+          </div>
+          <button id="rescan-btn" type="button" class="btn-ghost-sm" title="Volver a leer la pestaña actual">
+            ↻ Re-escanear
+          </button>
+        </div>
+
+        <div id="job-empty" class="empty-state" hidden>
+          <p id="job-empty-text" class="empty-state-text">
+            No se detectó una oferta laboral en esta pestaña. Podés seleccionar el texto del aviso con el mouse y presionar Re-escanear.
+          </p>
+        </div>
+
+        <div id="job-content" class="job-content">
+          <h2 id="job-title" class="job-title">Sin título detectado</h2>
+          <div class="job-meta">
+            <span id="job-company" class="job-meta-item" hidden></span>
+            <span id="job-location" class="job-meta-item" hidden></span>
+            <span id="job-length" class="job-meta-item job-length">0 caracteres</span>
+          </div>
+
+          <details id="job-editor-details" class="job-details">
+            <summary class="job-details-summary">Ver / editar oferta extraída</summary>
+            <div class="job-editor-fields">
+              <div class="field-row">
+                <div class="field">
+                  <label for="edit-title" class="field-label">Puesto</label>
+                  <input id="edit-title" type="text" class="input input-sm" placeholder="Título del puesto" />
+                </div>
+                <div class="field">
+                  <label for="edit-company" class="field-label">Empresa</label>
+                  <input id="edit-company" type="text" class="input input-sm" placeholder="Empresa (opcional)" />
+                </div>
+              </div>
+              <div class="field">
+                <label for="edit-location" class="field-label">Ubicación</label>
+                <input id="edit-location" type="text" class="input input-sm" placeholder="Ubicación o modalidad" />
+              </div>
+              <div class="field">
+                <label for="edit-description" class="field-label">Descripción</label>
+                <textarea
+                  id="edit-description"
+                  class="textarea"
+                  rows="5"
+                  placeholder="Pegá o editá la descripción de la oferta..."
+                ></textarea>
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <!-- Profile Selector & Actions -->
+      <section class="card controls-section">
+        <div class="field">
+          <label for="profile-select" class="field-label">Perfil a evaluar</label>
+          <select id="profile-select" class="select" disabled>
+            <option value="">Conectá con buildfy para cargar perfiles…</option>
+          </select>
+        </div>
+
+        <div class="actions-stack">
+          <button id="analyze-btn" type="button" class="btn btn-primary" disabled>
+            <span id="analyze-spinner" class="spinner" hidden aria-hidden="true"></span>
+            <span id="analyze-btn-label">Analizar compatibilidad</span>
+          </button>
+
+          <button id="send-btn" type="button" class="btn btn-secondary" disabled>
+            <span id="send-spinner" class="spinner spinner-dark" hidden aria-hidden="true"></span>
+            <span id="send-btn-label">Enviar a buildfy para generar CV</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Inline Compatibility Result Card -->
+      <section id="result-card" class="card result-card" hidden aria-live="polite">
+        <div class="result-top">
+          <div class="score-block">
+            <span class="score-label">Compatibilidad</span>
+            <div class="score-value-row">
+              <span id="result-score" class="score-value">0%</span>
+              <span id="result-verdict" class="verdict-pill verdict-medio">Medio</span>
+            </div>
+          </div>
+          <div id="result-schema-box" class="schema-box" hidden>
+            <span class="schema-label">Esquema sugerido</span>
+            <span id="result-schema-name" class="schema-name">—</span>
+          </div>
+        </div>
+
+        <div id="result-breakdown" class="breakdown-row" hidden></div>
+
+        <div class="result-group">
+          <h3 class="result-group-title">
+            Requisitos cubiertos <span id="covered-count" class="count-badge">0</span>
+          </h3>
+          <ul id="covered-list" class="result-list"></ul>
+        </div>
+
+        <div class="result-group">
+          <h3 class="result-group-title">
+            Faltantes clave <span id="missing-count" class="count-badge count-badge-warn">0</span>
+          </h3>
+          <ul id="missing-list" class="result-list"></ul>
+        </div>
+      </section>
+    </div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -1,6 +1,7 @@
 import { Briefcase, FileCheck2, FileText } from "lucide-react";
 
 import { DoctorDialog } from "@/components/doctor-dialog";
+import { ExtensionDialog } from "@/components/extension-dialog";
 import { ModelBadge } from "@/components/model-badge";
 import { cn } from "@/lib/utils";
 import type {
@@ -89,6 +90,7 @@ export function TopBar({
         </div>
 
         <div className="flex items-center gap-2">
+          <ExtensionDialog />
           <DoctorDialog />
           <ModelBadge
             config={config}

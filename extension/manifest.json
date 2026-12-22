@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "buildfy — Analizador de ofertas",
+  "version": "0.1.0",
+  "description": "Extrae ofertas laborales desde LinkedIn, Computrabajo, Bumeran, ZonaJobs, Indeed o cualquier sitio web, analiza tu compatibilidad con buildfy local y envía el puesto al generador de CV.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Analizar oferta con buildfy",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

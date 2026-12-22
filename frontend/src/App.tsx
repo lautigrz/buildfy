@@ -37,6 +37,7 @@ import type {
   CvSchemaPreset,
   CvSectionKey,
   CvTemplateOption,
+  ExtensionHandoffData,
   ExternalJobListing,
   JobAnalysis,
   MatchReport,
@@ -421,10 +422,21 @@ export default function App() {
   const rerenderingRef = useRef(false);
   const lastSubmittedJsonRef = useRef<string | null>(null);
   const draftRef = useRef<TailoredCvData | null>(null);
+  const profileIdRef = useRef<string | null>(null);
+  const handoffFetchInFlightRef = useRef(false);
+  const appliedHandoffIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     draftRef.current = cvDraft;
   }, [cvDraft]);
+
+  useEffect(() => {
+    profileIdRef.current = profileId;
+    if (!profileId) return;
+    void getCvAgentApi()
+      .setActiveProfile(profileId)
+      .catch(() => undefined);
+  }, [profileId]);
 
   const refreshConfig = useCallback(async () => {
     const api = getCvAgentApi();
@@ -582,16 +594,23 @@ export default function App() {
         return;
       }
       setProfiles(data.profiles);
+      const defaultProfileId =
+        data.profiles.find((item) => item.default)?.id ??
+        data.profiles[0]?.id ??
+        null;
       setProfileId((current) => {
         if (current && data.profiles.some((item) => item.id === current)) {
           return current;
         }
-        return (
-          data.profiles.find((item) => item.default)?.id ??
-          data.profiles[0]?.id ??
-          null
-        );
+        return defaultProfileId;
       });
+      if (defaultProfileId) {
+        setPreAnalysisSnapshot((snap) =>
+          snap && snap.profileId === null
+            ? { ...snap, profileId: defaultProfileId }
+            : snap,
+        );
+      }
     } catch (reason) {
       setProfiles([]);
       toast.error(
@@ -1260,6 +1279,94 @@ export default function App() {
     },
     [analyze, applyExternalListing],
   );
+
+  const applyExtensionHandoff = useCallback((handoff: ExtensionHandoffData) => {
+    if (appliedHandoffIdsRef.current.has(handoff.id)) {
+      return;
+    }
+    appliedHandoffIdsRef.current.add(handoff.id);
+
+    setActiveView("generator");
+    setEditorOpen(false);
+    setRerenderError(null);
+    setError(null);
+    setJobText(handoff.job_text);
+    setCompanyName(handoff.company ?? "");
+    setCompanyUrl(handoff.company_url ?? "");
+
+    const handoffProfile = handoff.profile?.trim() || null;
+    const effectiveProfileId = handoffProfile ?? profileIdRef.current;
+    if (handoffProfile) {
+      setProfileId(handoffProfile);
+    }
+
+    const portalSuffix = handoff.source_portal
+      ? ` (${handoff.source_portal})`
+      : "";
+
+    if (handoff.analysis) {
+      setPreAnalysis(handoff.analysis);
+      setPreAnalysisSnapshot({
+        jobText: handoff.job_text.trim(),
+        profileId: effectiveProfileId,
+      });
+      setRightView("analysis");
+      toast.success(
+        `Oferta recibida desde la extensión${portalSuffix} con pre-análisis listo.`,
+      );
+    } else {
+      setPreAnalysis(null);
+      setPreAnalysisSnapshot(null);
+      toast.success(`Oferta cargada desde la extensión${portalSuffix}.`);
+    }
+  }, []);
+
+  const checkExtensionHandoff = useCallback(
+    async (handoffId?: string) => {
+      if (handoffFetchInFlightRef.current) return;
+      handoffFetchInFlightRef.current = true;
+      try {
+        const response =
+          await getCvAgentApi().getExtensionHandoff(handoffId);
+        if (response.ok && response.handoff) {
+          applyExtensionHandoff(response.handoff);
+        }
+      } catch {
+        /* silencioso: el servidor puede no tener handoff pendiente */
+      } finally {
+        handoffFetchInFlightRef.current = false;
+      }
+    },
+    [applyExtensionHandoff],
+  );
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const handoffId = params.get("handoff")?.trim();
+    if (handoffId) {
+      params.delete("handoff");
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+      window.history.replaceState(window.history.state, "", nextUrl);
+      void checkExtensionHandoff(handoffId);
+    }
+
+    const onFocus = () => {
+      void checkExtensionHandoff();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void checkExtensionHandoff();
+      }
+    };
+
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [checkExtensionHandoff]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

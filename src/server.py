@@ -25,6 +25,17 @@ from pydantic import ValidationError
 from src.cv_schemas import SCHEMA_IDS, SECTION_KEYS, schemas_as_dicts
 from src.doctor import run_doctor
 from src.env import load_dotenv_if_present
+from src.extension_bridge import (
+    EXTENSION_STATE,
+    build_job_brief_text,
+    get_or_create_extension_token,
+    is_allowed_extension_origin,
+    is_local_host,
+    is_local_web_origin,
+    is_same_origin_web_request,
+    sanitize_company_url,
+    verify_extension_token,
+)
 from src.job_sources import (
     JobSearchQuery,
     curated_boards_as_dicts,
@@ -102,6 +113,104 @@ def _send_json(handler: BaseHTTPRequestHandler, status: int, payload: Any) -> No
     handler.send_header("Content-Length", str(len(body)))
     handler.end_headers()
     handler.wfile.write(body)
+
+
+def _get_header(handler: BaseHTTPRequestHandler, name: str) -> str:
+    headers = getattr(handler, "headers", None)
+    if headers is None:
+        return ""
+    value = headers.get(name)
+    if value is None and isinstance(headers, dict):
+        lower = name.lower()
+        for key, item in headers.items():
+            if str(key).lower() == lower:
+                value = item
+                break
+    return str(value).strip() if value is not None else ""
+
+
+def _send_extension_json(
+    handler: BaseHTTPRequestHandler, status: int, payload: Any
+) -> None:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.send_header("Vary", "Origin")
+    handler.send_header("Cache-Control", "no-store")
+    origin = _get_header(handler, "Origin")
+    if origin and is_allowed_extension_origin(origin):
+        handler.send_header("Access-Control-Allow-Origin", origin)
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def _require_extension_auth(handler: BaseHTTPRequestHandler) -> bool:
+    host = _get_header(handler, "Host")
+    if not is_local_host(host):
+        _send_extension_json(
+            handler,
+            HTTPStatus.FORBIDDEN,
+            {"ok": False, "error": "Solo se permiten solicitudes locales."},
+        )
+        return False
+
+    origin = _get_header(handler, "Origin")
+    if origin and not is_allowed_extension_origin(origin):
+        _send_extension_json(
+            handler,
+            HTTPStatus.FORBIDDEN,
+            {"ok": False, "error": "Origen no permitido para la extensión."},
+        )
+        return False
+
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        load_dotenv_if_present(PROJECT_ROOT / ".env")
+
+    expected = get_or_create_extension_token(PROJECT_ROOT)
+    candidate = _get_header(handler, "X-Buildfy-Token")
+    if not verify_extension_token(candidate, expected):
+        _send_extension_json(
+            handler,
+            HTTPStatus.UNAUTHORIZED,
+            {
+                "ok": False,
+                "auth_required": True,
+                "error": "Token de extensión inválido o faltante.",
+            },
+        )
+        return False
+    return True
+
+
+def _require_same_origin_web(handler: BaseHTTPRequestHandler) -> bool:
+    host = _get_header(handler, "Host")
+    origin = _get_header(handler, "Origin")
+    if not is_same_origin_web_request(origin or None, host or None):
+        _send_extension_json(
+            handler,
+            HTTPStatus.FORBIDDEN,
+            {
+                "ok": False,
+                "error": "Acceso restringido a la aplicación web local de buildfy.",
+            },
+        )
+        return False
+    return True
+
+
+def _resolve_active_profile_id() -> str | None:
+    active = EXTENSION_STATE.get_active_profile()
+    if active:
+        return active
+    try:
+        entries = list_profiles()
+    except ProfileStoreError:
+        return None
+    for entry in entries:
+        if entry.default:
+            return entry.id
+    return entries[0].id if entries else None
 
 
 def _read_json_body(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
@@ -201,9 +310,55 @@ class CvAgentHandler(BaseHTTPRequestHandler):
         # Mantener la consola limpia salvo errores explícitos.
         return
 
+    def do_OPTIONS(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path.startswith("/api/extension/"):
+            host = _get_header(self, "Host")
+            origin = _get_header(self, "Origin")
+            if is_local_host(host) and is_allowed_extension_origin(origin):
+                self.send_response(HTTPStatus.NO_CONTENT)
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header(
+                    "Access-Control-Allow-Headers",
+                    "Content-Type, X-Buildfy-Token",
+                )
+                self.send_header("Access-Control-Max-Age", "600")
+                self.end_headers()
+                return
+            _send_json(
+                self,
+                HTTPStatus.FORBIDDEN,
+                {"ok": False, "error": "Origen o host no permitido."},
+            )
+            return
+
+        _send_json(
+            self,
+            HTTPStatus.FORBIDDEN,
+            {"ok": False, "error": "Método OPTIONS no permitido en esta ruta."},
+        )
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+
+        if path == "/api/extension/health":
+            self._handle_extension_health()
+            return
+
+        if path == "/api/extension/profiles":
+            self._handle_extension_profiles()
+            return
+
+        if path == "/api/extension/config":
+            self._handle_extension_config()
+            return
+
+        if path == "/api/extension/handoff":
+            self._handle_extension_handoff(parsed.query)
+            return
 
         if path == "/api/config":
             load_dotenv_if_present(PROJECT_ROOT / ".env")
@@ -349,6 +504,18 @@ class CvAgentHandler(BaseHTTPRequestHandler):
             self._handle_jobs_search()
             return
 
+        if path == "/api/extension/analyze":
+            self._handle_extension_analyze()
+            return
+
+        if path == "/api/extension/send-to-generator":
+            self._handle_extension_send_to_generator()
+            return
+
+        if path == "/api/extension/active-profile":
+            self._handle_extension_active_profile()
+            return
+
         _send_json(self, HTTPStatus.NOT_FOUND, {"ok": False, "error": "Ruta no encontrada."})
 
     def _handle_template_preview(self, raw_query: str) -> None:
@@ -435,6 +602,301 @@ class CvAgentHandler(BaseHTTPRequestHandler):
 
         response = search_jobs(query)
         _send_json(self, HTTPStatus.OK, response.model_dump(mode="json"))
+
+    def _handle_extension_health(self) -> None:
+        if not _require_extension_auth(self):
+            return
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            load_dotenv_if_present(PROJECT_ROOT / ".env")
+        catalog = provider_catalog()
+        _send_extension_json(
+            self,
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "version": "0.1.0",
+                "active_profile": _resolve_active_profile_id(),
+                "provider": catalog.get("provider"),
+                "model": catalog.get("model"),
+                "available": catalog.get("available", []),
+            },
+        )
+
+    def _handle_extension_profiles(self) -> None:
+        if not _require_extension_auth(self):
+            return
+        try:
+            profiles = [entry.to_dict() for entry in list_profiles()]
+        except ProfileStoreError as exc:
+            _send_extension_json(
+                self,
+                HTTPStatus.OK,
+                {
+                    "ok": False,
+                    "profiles": [],
+                    "active_profile": _resolve_active_profile_id(),
+                    "error": str(exc),
+                },
+            )
+            return
+        _send_extension_json(
+            self,
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "profiles": profiles,
+                "active_profile": _resolve_active_profile_id(),
+            },
+        )
+
+    def _handle_extension_analyze(self) -> None:
+        if not _require_extension_auth(self):
+            return
+        try:
+            body = _read_json_body(self)
+        except (ValueError, json.JSONDecodeError) as exc:
+            _send_extension_json(
+                self, HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)}
+            )
+            return
+
+        job_text = build_job_brief_text(
+            title=str(body.get("title") or ""),
+            company=str(body.get("company") or ""),
+            location=str(body.get("location") or ""),
+            description=str(body.get("description") or ""),
+            job_text=str(body.get("job_text") or body.get("jobText") or ""),
+        )
+        if not job_text:
+            _send_extension_json(
+                self,
+                HTTPStatus.BAD_REQUEST,
+                {
+                    "ok": False,
+                    "error": "Enviá la descripción del puesto antes de analizar.",
+                },
+            )
+            return
+
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            load_dotenv_if_present(PROJECT_ROOT / ".env")
+
+        effective_profile = (
+            str(body.get("profile") or "").strip() or _resolve_active_profile_id()
+        )
+        analysis_provider = body.get("analysisProvider") or body.get("analysis_provider")
+        analysis_model = body.get("analysisModel") or body.get("analysis_model")
+
+        with tempfile.TemporaryDirectory(prefix="cv-ext-analyze-") as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            job_file = tmp_path / "job.txt"
+            result_file = tmp_path / "analyze-result.json"
+            job_file.write_text(job_text, encoding="utf-8")
+
+            cmd = [
+                sys.executable,
+                "-m",
+                "src.main",
+                "--analyze-only",
+                "--job",
+                str(job_file),
+                "--result-json",
+                str(result_file),
+            ]
+            if body.get("provider"):
+                cmd.extend(["--provider", str(body["provider"])])
+            if body.get("model"):
+                cmd.extend(["--model", str(body["model"])])
+            if analysis_provider:
+                cmd.extend(["--analysis-provider", str(analysis_provider)])
+            if analysis_model:
+                cmd.extend(["--analysis-model", str(analysis_model)])
+            if effective_profile:
+                cmd.extend(["--profile", effective_profile])
+
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    cwd=str(PROJECT_ROOT),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=180,
+                )
+            except subprocess.TimeoutExpired:
+                _send_extension_json(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    {
+                        "ok": False,
+                        "error": "El análisis excedió el tiempo máximo de espera (180s).",
+                    },
+                )
+                return
+
+            result_payload: dict[str, Any] | None = None
+            if result_file.is_file():
+                try:
+                    loaded = json.loads(result_file.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        result_payload = loaded
+                except json.JSONDecodeError:
+                    result_payload = None
+
+            if proc.returncode == 0 and result_payload is not None:
+                _send_extension_json(
+                    self,
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "job_text": job_text,
+                        "profile": effective_profile,
+                        "analysis": result_payload,
+                    },
+                )
+                return
+
+            error_msg = (
+                (proc.stderr or "").strip()
+                or (proc.stdout or "").strip()
+                or f"Error al analizar la compatibilidad (código {proc.returncode})."
+            )
+            _send_extension_json(
+                self,
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                {"ok": False, "error": error_msg},
+            )
+
+    def _handle_extension_send_to_generator(self) -> None:
+        if not _require_extension_auth(self):
+            return
+        try:
+            body = _read_json_body(self)
+        except (ValueError, json.JSONDecodeError) as exc:
+            _send_extension_json(
+                self, HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)}
+            )
+            return
+
+        job_text = build_job_brief_text(
+            title=str(body.get("title") or ""),
+            company=str(body.get("company") or ""),
+            location=str(body.get("location") or ""),
+            description=str(body.get("description") or ""),
+            job_text=str(body.get("job_text") or body.get("jobText") or ""),
+        )
+        if not job_text:
+            _send_extension_json(
+                self,
+                HTTPStatus.BAD_REQUEST,
+                {
+                    "ok": False,
+                    "error": "Enviá la descripción del puesto antes de abrir el generador.",
+                },
+            )
+            return
+
+        company_url = sanitize_company_url(
+            body.get("company_url") if "company_url" in body else body.get("companyUrl")
+        )
+        effective_profile = (
+            str(body.get("profile") or "").strip() or _resolve_active_profile_id()
+        )
+        raw_analysis = body.get("analysis")
+        handoff = EXTENSION_STATE.create_handoff(
+            job_text=job_text,
+            title=str(body.get("title") or ""),
+            company=str(body.get("company") or ""),
+            company_url=company_url,
+            location=str(body.get("location") or ""),
+            source_url=str(body.get("source_url") or body.get("sourceUrl") or ""),
+            source_portal=str(
+                body.get("source_portal") or body.get("sourcePortal") or ""
+            ),
+            profile=effective_profile,
+            analysis=raw_analysis if isinstance(raw_analysis, dict) else None,
+        )
+
+        raw_web_url = str(body.get("web_url") or body.get("webUrl") or "").strip().rstrip("/")
+        if raw_web_url and is_local_web_origin(raw_web_url):
+            base_url = raw_web_url
+        else:
+            host = _get_header(self, "Host") or "127.0.0.1:8000"
+            base_url = f"http://{host}"
+
+        app_url = f"{base_url}/?handoff={handoff['id']}"
+        _send_extension_json(
+            self,
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "handoff_id": handoff["id"],
+                "app_url": app_url,
+            },
+        )
+
+    def _handle_extension_config(self) -> None:
+        if not _require_same_origin_web(self):
+            return
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            load_dotenv_if_present(PROJECT_ROOT / ".env")
+        token = get_or_create_extension_token(PROJECT_ROOT)
+        host = _get_header(self, "Host") or "127.0.0.1:8000"
+        _send_extension_json(
+            self,
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "token": token,
+                "server_url": f"http://{host}",
+                "active_profile": _resolve_active_profile_id(),
+            },
+        )
+
+    def _handle_extension_active_profile(self) -> None:
+        if not _require_same_origin_web(self):
+            return
+        try:
+            body = _read_json_body(self)
+        except (ValueError, json.JSONDecodeError) as exc:
+            _send_extension_json(
+                self, HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)}
+            )
+            return
+        raw_profile = body.get("profile")
+        updated = EXTENSION_STATE.set_active_profile(
+            str(raw_profile) if raw_profile is not None else None
+        )
+        _send_extension_json(
+            self,
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "active_profile": updated or _resolve_active_profile_id(),
+            },
+        )
+
+    def _handle_extension_handoff(self, raw_query: str) -> None:
+        if not _require_same_origin_web(self):
+            return
+        query = parse_qs(raw_query)
+        handoff_id = (query.get("id") or [None])[0]
+        latest_raw = (query.get("latest") or ["0"])[0].strip().lower()
+        latest = latest_raw in ("1", "true", "yes")
+        consume_raw = (query.get("consume") or ["1"])[0].strip().lower()
+        consume = consume_raw not in ("0", "false", "no")
+
+        handoff = EXTENSION_STATE.get_handoff(
+            handoff_id=handoff_id,
+            latest=latest,
+            consume=consume,
+        )
+        _send_extension_json(
+            self,
+            HTTPStatus.OK,
+            {"ok": True, "handoff": handoff},
+        )
 
     def _handle_save_pdf(self) -> None:
         global _SAVED_PDF_PATH

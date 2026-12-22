@@ -846,8 +846,41 @@ export interface JobSearchResponse {
   error?: string;
 }
 
+export interface ExtensionConfigResponse {
+  ok: boolean;
+  token?: string;
+  server_url?: string;
+  active_profile?: string | null;
+  error?: string;
+}
+
+export interface ExtensionHandoffData {
+  id: string;
+  created_at: string;
+  job_text: string;
+  title: string;
+  company: string;
+  company_url: string | null;
+  location: string;
+  source_url: string | null;
+  source_portal: string | null;
+  profile: string | null;
+  analysis: PreAnalysisResult | null;
+}
+
+export interface ExtensionHandoffResponse {
+  ok: boolean;
+  handoff: ExtensionHandoffData | null;
+  error?: string;
+}
+
 export interface CvAgentApi {
   getConfig: () => Promise<ConfigResponse>;
+  getExtensionConfig: () => Promise<ExtensionConfigResponse>;
+  setActiveProfile: (
+    profileId: string,
+  ) => Promise<{ ok: boolean; active_profile?: string; error?: string }>;
+  getExtensionHandoff: (handoffId?: string) => Promise<ExtensionHandoffResponse>;
   listProfiles: () => Promise<ProfilesResponse>;
   getProfile: (id: string) => Promise<ProfileDetailResponse>;
   validateProfile: (profile: ProfileData) => Promise<ValidateProfileResponse>;

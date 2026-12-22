@@ -68,8 +68,9 @@ flowchart LR
    - `ats.py` extrae el texto real del PDF (`pdftotext` o `pypdf`) y verifica legibilidad, longitud, contacto y orden de secciones según el esquema activo.
    - `judge.py` evalúa el texto del PDF contra el aviso con una rúbrica de 100 puntos (`must_have` 40, experiencia 25, keywords/herramientas 20, claridad/rubro 15) y aplica topes determinísticos (máx. 65 con 1 excluyente faltante, máx. 45 con 2+, máx. 40 si falla un chequeo técnico duro).
    - `feedback.py` explica qué proyectos, habilidades y experiencias se priorizaron y qué quedó fuera.
-5. **Interfaces (`frontend/`, `src/server.py`, `src/samples.py`)**
+5. **Interfaces (`frontend/`, `extension/`, `src/server.py`, `src/extension_bridge.py`, `src/samples.py`)**
    - **Web local:** `src/server.py` expone la API por HTTP/SSE (con progreso en tiempo real vía SSE) y sirve el build estático de la interfaz React + Vite (`frontend/`).
+   - **Extensión de navegador (`extension/`):** extensión Manifest V3 (Chrome / Edge / Brave) con extractores DOM para LinkedIn, Computrabajo, Bumeran, ZonaJobs, Indeed y fallback universal (selección, JSON-LD `JobPosting`, contenido principal). Analiza compatibilidad en el popup y envía ofertas al Generador reutilizando el pre-análisis cacheado, protegida con token local y CORS restringido en `127.0.0.1`.
    - **Catálogo de ejemplos:** `src/samples.py` lista y carga los escenarios de prueba de `jobs/*.txt`.
 
 ---
@@ -115,7 +116,8 @@ buildfy/
 │   └── env.py                        # cargador liviano de .env
 ├── frontend/
 │   └── src/                          # React + Vite + TypeScript + Tailwind + shadcn/ui
-├── tests/                            # suite Pytest (172 tests)
+├── extension/                        # Extensión Manifest V3 (Chrome / Edge / Brave)
+├── tests/                            # suite Pytest (370 tests)
 └── output/                           # carpeta de salida por defecto (gitignored)
 ```
 
