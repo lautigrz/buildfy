@@ -186,6 +186,88 @@ function joinCommaList(items?: string[] | null): string {
   return (items ?? []).join(", ");
 }
 
+function CommaListInput({
+  value,
+  onChange,
+  className,
+  placeholder,
+}: {
+  value?: string[] | null;
+  onChange: (items: string[]) => void;
+  className?: string;
+  placeholder?: string;
+}) {
+  const formatted = joinCommaList(value);
+  const [draft, setDraft] = useState(formatted);
+  const [focused, setFocused] = useState(false);
+
+  return (
+    <input
+      type="text"
+      value={focused ? draft : formatted}
+      onFocus={() => {
+        setDraft(formatted);
+        setFocused(true);
+      }}
+      onBlur={() => {
+        setFocused(false);
+        const parsed = splitCommaList(draft);
+        setDraft(joinCommaList(parsed));
+        onChange(parsed);
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        onChange(splitCommaList(raw));
+      }}
+      className={className}
+      placeholder={placeholder}
+    />
+  );
+}
+
+function LinesListTextarea({
+  value,
+  onChange,
+  rows,
+  className,
+  placeholder,
+}: {
+  value?: string[] | null;
+  onChange: (items: string[]) => void;
+  rows?: number;
+  className?: string;
+  placeholder?: string;
+}) {
+  const formatted = (value ?? []).join("\n");
+  const [draft, setDraft] = useState(formatted);
+  const [focused, setFocused] = useState(false);
+
+  return (
+    <Textarea
+      value={focused ? draft : formatted}
+      onFocus={() => {
+        setDraft(formatted);
+        setFocused(true);
+      }}
+      onBlur={() => {
+        setFocused(false);
+        const parsed = readTextListFromLines(draft);
+        setDraft(parsed.join("\n"));
+        onChange(parsed);
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        onChange(readTextListFromLines(raw));
+      }}
+      rows={rows}
+      className={className}
+      placeholder={placeholder}
+    />
+  );
+}
+
 function validateProfileClient(profile: ProfileData): ProfileValidationError[] {
   const errors: ProfileValidationError[] = [];
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -1468,20 +1550,12 @@ export function ProfileEditorModal({
                                 className={INPUT_CLASS}
                                 placeholder="Descripción de la responsabilidad..."
                               />
-                              <input
-                                type="text"
-                                value={joinCommaList(resp.tags)}
-                                onChange={(e) => {
+                              <CommaListInput
+                                value={resp.tags}
+                                onChange={(tags) => {
                                   const next = exp.responsibilities.map(
                                     (r, i) =>
-                                      i === rIdx
-                                        ? {
-                                            ...r,
-                                            tags: splitCommaList(
-                                              e.target.value,
-                                            ),
-                                          }
-                                        : r,
+                                      i === rIdx ? { ...r, tags } : r,
                                   );
                                   updateExperience(idx, {
                                     responsibilities: next,
@@ -1553,36 +1627,22 @@ export function ProfileEditorModal({
                                 className={INPUT_CLASS}
                                 placeholder="Logro concreto..."
                               />
-                              <input
-                                type="text"
-                                value={joinCommaList(ach.tags)}
-                                onChange={(e) => {
+                              <CommaListInput
+                                value={ach.tags}
+                                onChange={(tags) => {
                                   const next = exp.achievements.map((a, i) =>
-                                    i === aIdx
-                                      ? {
-                                          ...a,
-                                          tags: splitCommaList(e.target.value),
-                                        }
-                                      : a,
+                                    i === aIdx ? { ...a, tags } : a,
                                   );
                                   updateExperience(idx, { achievements: next });
                                 }}
                                 className={INPUT_CLASS}
                                 placeholder="Tags"
                               />
-                              <input
-                                type="text"
-                                value={joinCommaList(ach.metrics)}
-                                onChange={(e) => {
+                              <CommaListInput
+                                value={ach.metrics}
+                                onChange={(metrics) => {
                                   const next = exp.achievements.map((a, i) =>
-                                    i === aIdx
-                                      ? {
-                                          ...a,
-                                          metrics: splitCommaList(
-                                            e.target.value,
-                                          ),
-                                        }
-                                      : a,
+                                    i === aIdx ? { ...a, metrics } : a,
                                   );
                                   updateExperience(idx, { achievements: next });
                                 }}
@@ -1711,13 +1771,10 @@ export function ProfileEditorModal({
                           <label className={LABEL_CLASS}>
                             Tecnologías (separadas por coma)
                           </label>
-                          <input
-                            type="text"
-                            value={joinCommaList(proj.technologies)}
-                            onChange={(e) =>
-                              updateProject(idx, {
-                                technologies: splitCommaList(e.target.value),
-                              })
+                          <CommaListInput
+                            value={proj.technologies}
+                            onChange={(technologies) =>
+                              updateProject(idx, { technologies })
                             }
                             className={INPUT_CLASS}
                             placeholder="React, TypeScript, PostgreSQL"
@@ -1727,14 +1784,10 @@ export function ProfileEditorModal({
                           <label className={LABEL_CLASS}>
                             Puntos destacados (uno por línea)
                           </label>
-                          <Textarea
-                            value={(proj.highlights ?? []).join("\n")}
-                            onChange={(e) =>
-                              updateProject(idx, {
-                                highlights: readTextListFromLines(
-                                  e.target.value,
-                                ),
-                              })
+                          <LinesListTextarea
+                            value={proj.highlights}
+                            onChange={(highlights) =>
+                              updateProject(idx, { highlights })
                             }
                             rows={2}
                             className="resize-none text-xs"
@@ -1851,13 +1904,10 @@ export function ProfileEditorModal({
                             <label className={LABEL_CLASS}>
                               Sinónimos (coma)
                             </label>
-                            <input
-                              type="text"
-                              value={joinCommaList(entry.synonyms)}
-                              onChange={(e) =>
-                                updateSkillEntry(idx, {
-                                  synonyms: splitCommaList(e.target.value),
-                                })
+                            <CommaListInput
+                              value={entry.synonyms}
+                              onChange={(synonyms) =>
+                                updateSkillEntry(idx, { synonyms })
                               }
                               className={INPUT_CLASS}
                               placeholder="TS, Typings"
