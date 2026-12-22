@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -234,16 +234,6 @@ export function BriefPanel({
 }: BriefPanelProps) {
   const [samplesOpen, setSamplesOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const statusContainerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (status === "analyzing" || status === "generating" || error) {
-      statusContainerRef.current?.scrollIntoView({
-        behavior: "smooth",
-        block: "nearest",
-      });
-    }
-  }, [status, error]);
 
   const trimmed = jobText.trim();
   const words = trimmed ? trimmed.split(/\s+/).length : 0;
@@ -505,8 +495,8 @@ export function BriefPanel({
         )}
       </div>
 
-      {/* Main flexible workspace: fixed-height textarea + natural scroll for advanced options */}
-      <div className="scroll-slim flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-3.5 pb-4 sm:px-5">
+      {/* Main scrollable workspace: block flow so nothing shrinks or overlaps */}
+      <div className="scroll-slim min-h-0 flex-1 overflow-y-auto px-4 pt-3.5 pb-4 sm:px-5">
         <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
           <label
             htmlFor="job-description"
@@ -620,8 +610,13 @@ export function BriefPanel({
           onChange={(event) => onJobTextChange(event.target.value)}
           placeholder="Pegá acá la descripción completa del puesto (requisitos, responsabilidades, tecnologías)…"
           spellCheck={false}
-          style={{ fieldSizing: "fixed" }}
-          className="scroll-slim h-[210px] min-h-[180px] max-h-[260px] shrink-0 resize-none overflow-y-auto rounded-lg border border-input bg-background px-3.5 py-3 text-sm leading-relaxed text-foreground shadow-none [field-sizing:fixed] placeholder:text-muted-foreground/75 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/12"
+          style={{
+            fieldSizing: "fixed",
+            height: "210px",
+            minHeight: "210px",
+            maxHeight: "260px",
+          }}
+          className="scroll-slim block w-full resize-none overflow-y-auto rounded-lg border border-input bg-background px-3.5 py-3 text-sm leading-relaxed text-foreground shadow-none [field-sizing:fixed] placeholder:text-muted-foreground/75 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/12"
         />
 
         <div className="mt-1.5 flex shrink-0 items-center justify-between gap-2 text-[11px] text-muted-foreground">
@@ -773,10 +768,7 @@ export function BriefPanel({
         </Collapsible>
 
         {(error || status !== "idle") && (
-          <div
-            ref={statusContainerRef}
-            className="mt-3 flex shrink-0 flex-col gap-3"
-          >
+          <div className="mt-3 space-y-3">
             {error &&
               (() => {
                 const friendly = describePipelineError(error, runMode);
