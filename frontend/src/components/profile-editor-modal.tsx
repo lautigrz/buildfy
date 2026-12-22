@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   FileUp,
   Loader2,
   Plus,
@@ -538,6 +540,7 @@ export function ProfileEditorModal({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [serverErrors, setServerErrors] = useState<ProfileValidationError[]>([]);
   const [serverValidatedOk, setServerValidatedOk] = useState(false);
+  const [showSkillsPreview, setShowSkillsPreview] = useState(true);
 
   // Import draft state
   const [showImporter, setShowImporter] = useState(false);
@@ -805,7 +808,7 @@ export function ProfileEditorModal({
     };
     setProfile((prev) => ({
       ...prev,
-      skill_entries: [...prev.skill_entries, next],
+      skill_entries: [next, ...prev.skill_entries],
     }));
   };
 
@@ -958,9 +961,7 @@ export function ProfileEditorModal({
           <div className="flex flex-wrap items-center justify-between gap-2 pr-7">
             <div>
               <DialogTitle className="text-base font-semibold">
-                {isEditing
-                  ? "Editar perfil (CV Madre v2)"
-                  : "Nuevo perfil (CV Madre v2)"}
+                {isEditing ? "Editar perfil" : "Nuevo perfil"}
               </DialogTitle>
               <DialogDescription className="text-xs">
                 Editá tus datos estructurados o importá un CV existente para
@@ -1820,20 +1821,49 @@ export function ProfileEditorModal({
                 </div>
 
                 {profile.skill_entries.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 rounded-lg border border-border bg-muted/20 p-2.5">
-                    {profile.skill_entries.map((entry, idx) => (
-                      <Badge
-                        key={idx}
-                        variant={
-                          entry.proficiency === "proven"
-                            ? "default"
-                            : "secondary"
-                        }
-                        className="text-[11px]"
+                  <div className="rounded-lg border border-border bg-muted/20 p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-muted-foreground">
+                        Resumen de habilidades ({profile.skill_entries.length})
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setShowSkillsPreview((prev) => !prev)}
+                        className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                        aria-expanded={showSkillsPreview}
                       >
-                        {entry.name || "Sin nombre"} · {entry.category}
-                      </Badge>
-                    ))}
+                        {showSkillsPreview ? (
+                          <>
+                            <ChevronUp className="size-3" />
+                            Ocultar
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown className="size-3" />
+                            Mostrar
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                    {showSkillsPreview && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {profile.skill_entries.map((entry, idx) => (
+                          <Badge
+                            key={idx}
+                            variant={
+                              entry.proficiency === "proven"
+                                ? "default"
+                                : "secondary"
+                            }
+                            className="text-[11px]"
+                          >
+                            {entry.name || "Sin nombre"} · {entry.category}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 
